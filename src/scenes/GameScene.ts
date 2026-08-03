@@ -6,10 +6,9 @@ import { PhysicsSystem } from '../systems/physics/PhysicsSystem';
 import { GAME_WIDTH, GAME_HEIGHT, GameEvents } from '../types';
 import { Player } from '../game/player';
 import { GateManager } from '../game/gates';
-import { GateRhythm } from '../game/gateRhythm';
+import { GateRhythm, GateHeightConstraints } from '../game/gateRhythm';
 import { CollectibleManager } from '../game/collectibles';
 import {
-  MAX_TOWER,
   PIXELS_PER_UNIT,
   PLAYER_SCREEN_X,
   PLAYER_WIDTH,
@@ -34,6 +33,10 @@ import {
   FIRST_GATE_DISTANCE,
   SFX,
   BGM_GAMEPLAY,
+  getMaxTower,
+  getPerfectWindow,
+  getStackRate,
+  getCollectibleBoost,
 } from '../game/constants';
 import { COLORS, towerBlockColor } from '../visuals/Theme';
 import {
@@ -48,6 +51,11 @@ import {
 } from '../visuals/TextureFactory';
 import * as Juice from '../visuals/Juice';
 import { Hud } from '../ui/Hud';
+import { TutorialHints, HintContext } from '../ui/TutorialHints';
+import { GameOverPanel, ScoreBreakdown } from '../ui/GameOverPanel';
+import { GoldSystem } from '../systems/gold/GoldSystem';
+import { ProgressSystem } from '../systems/progress/ProgressSystem';
+import { getStartingTower } from '../systems/progress/ProgressSystem';
 import type { CollectibleData } from '../types';
 
 /**
@@ -97,9 +105,23 @@ export class GameScene extends Phaser.Scene {
   // ---- HUD ----
   private hud!: Hud;
 
+  // ---- Tutorial hints (GDD §3.4) ----
+  private tutorialHints!: TutorialHints;
+
   private hintText!: Phaser.GameObjects.Text;
 
-  // ---- Game-over UI ----
+  // ---- V3 Economy systems ----
+  private goldSystem!: GoldSystem;
+  private progressSystem!: ProgressSystem;
+  private lastGoldEarned: number = 0;
+
+  // ---- V3-A: Track remaining tower after each gate pass for rPrev constraint ----
+  private lastRemainingAfterPass: number = 3;
+
+  // ---- Game-over panel (GDD §3.3) ----
+  private gameOverPanel!: GameOverPanel;
+
+  // ---- Old Game-over UI (kept for fallback) ----
   private goOverlay!: Phaser.GameObjects.Rectangle;
   private goPanel!: Phaser.GameObjects.Graphics;
   private goTitle!: Phaser.GameObjects.Text;
@@ -107,6 +129,20 @@ export class GameScene extends Phaser.Scene {
   private goHighScoreText!: Phaser.GameObjects.Text;
   private goGatesText!: Phaser.GameObjects.Text;
   private goRetryText!: Phaser.GameObjects.Text;
+
+  // ---- Score breakdown tracking (for game-over panel) ----
+  private statsGatesPassed: number = 0;
+  private statsPerfectGates: number = 0;
+  private statsMaxCombo: number = 0;
+  private statsCollectiblesCollected: number = 0;
+  private statsSmallCollectibles: number = 0;
+  private statsLargeCollectibles: number = 0;
+  private statsComboScore: number = 0;
+  private statsDistanceAtGameOver: number = 0;
+  private statsRemainingTower: number = 0;
+
+  // ---- Tutorial flags ----
+  private tutorialStepCompleted: number = 0; // 0=not started, 1-3=steps done
 
   // ---- Floating score popups ----
   private floatingTexts: Phaser.GameObjects.Text[] = [];
@@ -119,13 +155,22 @@ export class GameScene extends Phaser.Scene {
   // CREATE
   // ================================================================
 
-  create(): void {
+  create(data?: { goldSystem?: GoldSystem; progressSystem?: ProgressSystem }): void {
     // ---- Init systems ----
     this.inputSystem = new InputSystem(this);
     this.scoreSystem = new ScoreSystem(this.game);
     this.audioSystem = new AudioSystem(this);
     this.physicsSystem = new PhysicsSystem(this);
     this.physicsSystem.setGravity(0, 0);
+
+    // ---- Init V3 economy systems (carry over from UpgradeScene, or create new) ----
+    if (data?.goldSystem && data?.progressSystem) {
+      this.goldSystem = data.goldSystem;
+      this.progressSystem = data.progressSystem;
+    } else {
+      this.goldSystem = new GoldSystem(this.game);
+      this.progressSystem = new ProgressSystem(this.goldSystem);
+    }
 
     // ---- Init game state ----
     this.player = new Player();
@@ -140,6 +185,26 @@ export class GameScene extends Phaser.Scene {
     this.lastDistanceScoreInt = 0;
     this.lastTowerInt = 0;
     this.scoreSystem.reset();
+
+    // ---- V3: Set starting tower from upgrade level ----
+    const startTowerLevel = this.progressSystem.getUpgradeLevel('startingTower');
+    const startTower = getStartingTower(startTowerLevel);
+    this.player.towerHeight = startTower;
+
+    // ---- Reset score breakdown stats ----
+    this.statsGatesPassed = 0;
+    this.statsPerfectGates = 0;
+    this.statsMaxCombo = 0;
+    this.statsCollectiblesCollected = 0;
+    this.statsSmallCollectibles = 0;
+    this.statsLargeCollectibles = 0;
+    this.statsComboScore = 0;
+    this.statsDistanceAtGameOver = 0;
+    this.statsRemainingTower = 0;
+    this.tutorialStepCompleted = 0;
+    this.lastRemainingAfterPass = 3;
+    this.lastGoldEarned = 0;
+
     this.floatingTexts = [];
     this.collectibleSprites = new Map();
     this.towerSprites = [];
@@ -176,11 +241,14 @@ export class GameScene extends Phaser.Scene {
         });
       }
       this.player.onPointerDown();
+      // Tutorial: notify on hold
+      this.tutorialHints.onPlayerHold();
       if (this.player.isHolding) {
         // Pitch rises with tower height for tension; throttle SFX to prevent overlap
         const now = this.time.now;
         if (now - this.lastStackSfxTime > 80) {
-          const rate = 0.8 + (this.player.towerHeight / MAX_TOWER) * 0.6;
+          const maxTower = this.player.maxTower;
+          const rate = 0.8 + (this.player.towerHeight / maxTower) * 0.6;
           this.audioSystem.playSfx(SFX.STACK, { rate });
           this.lastStackSfxTime = now;
         }
@@ -219,6 +287,9 @@ export class GameScene extends Phaser.Scene {
     // ---- HUD ----
     this.hud = Hud.attach(this);
 
+    // ---- Tutorial hints (GDD §3.4) ----
+    this.tutorialHints = new TutorialHints(this);
+
     this.hintText = this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 80, 'Hold to stack\nRelease to dash', {
         fontSize: '20px',
@@ -229,7 +300,17 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(10);
 
-    // ---- Game-over UI (hidden) ----
+    // ---- V3: First-session tutorial check (GDD §3.2) ----
+    if (!this.progressSystem.tutorialCompleted) {
+      this.tutorialHints.startTutorial();
+    }
+
+    // ---- Game-over panel (GDD §3.3) ----
+    this.gameOverPanel = new GameOverPanel(this);
+    this.gameOverPanel.onRetry(() => this.restartGame());
+    this.gameOverPanel.onShop(() => this.openUpgradeShop());
+
+    // ---- Old Game-over UI (hidden, kept as fallback) ----
     this.createGameOverUI();
   }
 
@@ -405,7 +486,17 @@ export class GameScene extends Phaser.Scene {
 
     const dt = deltaMs / 1000;
 
-    // 1. Update player state machine
+    // ---- V3-A: Apply upgrade-aware math each frame ----
+    const stackLv = this.progressSystem.getUpgradeLevel('stackSpeed');
+    const towerBonusLv = this.progressSystem.getUpgradeLevel('maxTowerBonus');
+    const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
+
+    const maxTower = getMaxTower(this.distance, towerBonusLv);
+    const stackRate = getStackRate(stackLv);
+    this.player.setMaxTower(maxTower);
+    this.player.setStackRate(stackRate);
+
+    // 1. Update player state machine (uses dynamic maxTower/stackRate set above)
     this.player.update(dt);
 
     // 2. Advance distance
@@ -419,12 +510,25 @@ export class GameScene extends Phaser.Scene {
       this.lastDistanceScoreInt = distInt;
     }
 
+    // ---- V3-A: Emergency collectible check (GDD §4.6) ----
+    const collectibleBoost = getCollectibleBoost(boostLv);
+    const emergency = this.collectibleManager.trySpawnEmergency(
+      this.distance,
+      this.player.towerHeight,
+      PLAYER_SCREEN_X + 60,
+      collectibleBoost,
+    );
+    if (emergency) {
+      // Flash effect on emergency collectible
+      this.showEmergencyFlash(emergency);
+    }
+
     // 4. Scroll all world objects
     const scrollPx = this.player.speed * PIXELS_PER_UNIT * dt;
     this.scrollGates(scrollPx);
     this.scrollCollectibles(scrollPx);
 
-    // 5. Generate new gates + collectibles ahead
+    // 5. Generate new gates + collectibles ahead (v3 constraints)
     this.spawnAhead();
 
     // 6. Check gate passage
@@ -463,6 +567,10 @@ export class GameScene extends Phaser.Scene {
 
     // 13. Tower block squashStretch on layer addition
     this.checkTowerLayerAdded();
+
+    // ---- V3: HUD tutorial hints (GDD §3.4) ----
+    this.updateTutorialHints();
+    this.tutorialHints.updateComboTimer(dt);
   }
 
   // ================================================================
@@ -473,8 +581,34 @@ export class GameScene extends Phaser.Scene {
     const lookAheadUnits = (SPAWN_LOOK_AHEAD + GAME_WIDTH - PLAYER_SCREEN_X) / PIXELS_PER_UNIT;
     const maxGenDist = this.distance + lookAheadUnits;
 
+    // V3 upgrade levels
+    const towerBonusLv = this.progressSystem.getUpgradeLevel('maxTowerBonus');
+    const perfWinLv = this.progressSystem.getUpgradeLevel('perfectWindow');
+    const stackLv = this.progressSystem.getUpgradeLevel('stackSpeed');
+    const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
+
+    const collectibleBoost = getCollectibleBoost(boostLv);
+
     while (this.nextGateSpawnDist <= maxGenDist) {
-      const gateHeight = this.gateRhythm.getNextHeight(this.nextGateSpawnDist);
+      // ---- V3: Compute per-gate constraints (values depend on distance) ----
+      const maxTower = getMaxTower(this.nextGateSpawnDist, towerBonusLv);
+      const perfectWindow = getPerfectWindow(perfWinLv);
+      const stackRate = getStackRate(stackLv);
+
+      const spacing = GateManager.getSpacingForDistance(this.nextGateSpawnDist);
+
+      // V3-A: Use tracked remaining tower from last gate pass as rPrev
+      const rPrev = this.lastRemainingAfterPass;
+
+      const constraints: GateHeightConstraints = {
+        spacing,
+        maxTower,
+        perfectWindow,
+        stackRate,
+        rPrev,
+      };
+
+      const gateHeight = this.gateRhythm.getNextHeight(this.nextGateSpawnDist, constraints);
       const gateScreenX = PLAYER_SCREEN_X + (this.nextGateSpawnDist - this.distance) * PIXELS_PER_UNIT;
       const newGateScreenX = Math.max(gateScreenX, GAME_WIDTH + 10);
 
@@ -489,13 +623,15 @@ export class GameScene extends Phaser.Scene {
           ? this.gateManager.gates[this.gateManager.gates.length - 2].worldX
           : PLAYER_SCREEN_X - 50;
 
+      // ---- V3: Pass combo + collectibleBoost to spawn logic ----
       this.collectibleManager.spawnBetweenGates(
         prevGateScreenX,
         newGateScreenX,
         this.nextGateSpawnDist,
+        this.player.combo,
+        collectibleBoost,
       );
 
-      const spacing = GateManager.getSpacingForDistance(this.nextGateSpawnDist);
       this.nextGateSpawnDist += spacing;
     }
   }
@@ -521,6 +657,10 @@ export class GameScene extends Phaser.Scene {
   // ================================================================
 
   private checkGatePassage(playerRightEdge: number): void {
+    // V3: Dynamic perfect window
+    const perfWinLv = this.progressSystem.getUpgradeLevel('perfectWindow');
+    const dynamicPerfectWindow = getPerfectWindow(perfWinLv);
+
     for (const gate of this.gateManager.gates) {
       if (gate.passed) continue;
       if (gate.worldX > playerRightEdge) continue;
@@ -537,8 +677,10 @@ export class GameScene extends Phaser.Scene {
         return;
       }
 
-      const isPerfect = required <= tower && tower <= required + 2;
+      const isPerfect = required <= tower && tower <= required + dynamicPerfectWindow;
       this.player.consumeTower(required);
+      // V3-A: Record remaining tower after pass for next gate's rPrev constraint
+      this.lastRemainingAfterPass = this.player.towerHeight;
       this.gatesPassed++;
 
       if (isPerfect) {
@@ -546,6 +688,11 @@ export class GameScene extends Phaser.Scene {
         this.player.incrementCombo();
         const comboBonus = this.player.combo * SCORE_COMBO_MULT;
         this.scoreSystem.addScore(SCORE_GATE_PERFECT + comboBonus);
+
+        // Track for breakdown
+        this.statsPerfectGates++;
+        this.statsMaxCombo = Math.max(this.statsMaxCombo, this.player.combo);
+        this.statsComboScore += comboBonus;
 
         // Juice: hit-stop 0.15s
         Juice.hitStop(this, 150);
@@ -567,8 +714,17 @@ export class GameScene extends Phaser.Scene {
           );
         }
 
-        // Spawn combo collectible
-        this.collectibleManager.spawnComboAfterPerfect(gate.worldX, 0.5);
+        // Spawn combo collectible with collectible boost
+        const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
+        const boost = getCollectibleBoost(boostLv);
+        this.collectibleManager.spawnComboAfterPerfect(gate.worldX, 0.5, boost);
+
+        // ---- Tutorial step 2/3: Perfect pass triggers tutorial advance ----
+        if (this.tutorialHints.currentTutorialStep === 1) {
+          this.tutorialHints.advanceTutorial();
+        } else if (this.tutorialHints.currentTutorialStep === 2) {
+          this.tutorialHints.advanceTutorial();
+        }
       } else {
         // ---- NORMAL PASS ----
         this.player.resetCombo();
@@ -578,7 +734,8 @@ export class GameScene extends Phaser.Scene {
         Juice.screenShake(this, 2, 60);
 
         // Pitch variation based on tower height
-        const rate = 1.0 + (this.player.towerHeight / MAX_TOWER) * 0.3;
+        const maxTower = this.player.maxTower;
+        const rate = 1.0 + (this.player.towerHeight / maxTower) * 0.3;
         this.audioSystem.playSfx(SFX.GATE_PASS, { rate });
       }
 
@@ -598,8 +755,14 @@ export class GameScene extends Phaser.Scene {
 
     const picked = this.collectibleManager.checkCollection(playerCX, playerCY, halfW, halfH);
     if (picked) {
-      const layers = CollectibleManager.getLayerBonus(picked.type);
+      // V3: Use getCollectedLayers which respects pre-computed layer values
+      const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
+      const boost = getCollectibleBoost(boostLv);
+      const layers = CollectibleManager.getCollectedLayers(picked, boost);
       this.player.addTower(layers);
+
+      // Track for breakdown
+      this.statsCollectiblesCollected++;
 
       // Juice: squashStretch on player sprite
       Juice.squashStretch(this, this.playerSprite, 1.3, 0.7, 80);
@@ -608,17 +771,20 @@ export class GameScene extends Phaser.Scene {
         this.scoreSystem.addScore(SCORE_COLLECTIBLE_SMALL);
         this.audioSystem.playSfx(SFX.COLLECT_SMALL);
         this.showFloatingText(`+${layers}`, picked.worldX, picked.worldY, '#44ff44');
+        this.statsSmallCollectibles++;
       } else if (picked.type === 'large') {
         this.scoreSystem.addScore(SCORE_COLLECTIBLE_LARGE);
         this.audioSystem.playSfx(SFX.COLLECT_LARGE);
         this.showFloatingText(`+${layers}`, picked.worldX, picked.worldY, '#ffaa00');
         // Extra particle burst for large collectible
         Juice.particleBurst(this, picked.worldX, picked.worldY, COLORS.COLLECT_LARGE, 12);
+        this.statsLargeCollectibles++;
       } else {
         this.scoreSystem.addScore(SCORE_COLLECTIBLE_COMBO);
         this.player.incrementCombo();
         this.audioSystem.playSfx(SFX.COLLECT_SMALL, { rate: 1.3 });
         this.showFloatingText(`Combo +${layers}!`, picked.worldX, picked.worldY, '#ff44ff');
+        this.statsCollectiblesCollected++;
       }
 
       // Clean up the sprite for collected item
@@ -652,13 +818,33 @@ export class GameScene extends Phaser.Scene {
       this.dashTrailHandle = null;
     }
 
+    // Save final stats for breakdown
+    this.statsGatesPassed = this.gatesPassed;
+    this.statsDistanceAtGameOver = Math.floor(this.distance);
+    this.statsRemainingTower = Math.floor(this.player.towerHeight);
+
+    // ---- V3-C: Calculate gold earnings ----
+    const goldEarned = this.goldSystem.calculateEarnings(
+      this.statsGatesPassed,
+      this.statsPerfectGates,
+      this.statsMaxCombo,
+      this.statsCollectiblesCollected,
+      this.statsDistanceAtGameOver,
+    );
+    this.goldSystem.addGold(goldEarned);
+    this.lastGoldEarned = goldEarned;
+
+    // Save progress unconditionally (GDD 5.6: persist gold even before tutorial completion)
+    this.progressSystem.incrementGamesPlayed();
+    this.progressSystem.save();
+
     this.game.events.emit(GameEvents.GAME_OVER, {
       score: this.scoreSystem.getScore(),
       highScore: this.scoreSystem.getHighScore(),
       gatesPassed: this.gatesPassed,
     });
 
-    // Show UI immediately (slowMo is already running for dramatic effect)
+    // ---- Show V3 game-over panel with breakdown ----
     this.showGameOverUI();
 
     // Enable restart after real-time delay (unaffected by timeScale)
@@ -676,6 +862,15 @@ export class GameScene extends Phaser.Scene {
     // Force timeScale back to normal
     this.time.timeScale = 1;
 
+    // Save progress before resetting
+    this.progressSystem.save();
+
+    // Complete tutorial if it was active
+    if (this.tutorialHints.isTutorialActive) {
+      this.progressSystem.tutorialCompleted = true;
+      this.tutorialHints.completeTutorial();
+    }
+
     this.player.reset();
     this.gateManager.reset();
     this.gateRhythm.reset();
@@ -688,6 +883,25 @@ export class GameScene extends Phaser.Scene {
     this.lastDistanceScoreInt = 0;
     this.lastTowerInt = 0;
     this.scoreSystem.reset();
+
+    // V3: Re-apply starting tower from upgrade level
+    const startTowerLevel = this.progressSystem.getUpgradeLevel('startingTower');
+    const startTower = getStartingTower(startTowerLevel);
+    this.player.towerHeight = startTower;
+
+    // Reset breakdown stats
+    this.statsGatesPassed = 0;
+    this.statsPerfectGates = 0;
+    this.statsMaxCombo = 0;
+    this.statsCollectiblesCollected = 0;
+    this.statsSmallCollectibles = 0;
+    this.statsLargeCollectibles = 0;
+    this.statsComboScore = 0;
+    this.statsDistanceAtGameOver = 0;
+    this.statsRemainingTower = 0;
+    this.tutorialStepCompleted = 0;
+    this.lastRemainingAfterPass = 3;
+    this.lastGoldEarned = 0;
 
     // Clean up floating texts
     for (const ft of this.floatingTexts) {
@@ -716,6 +930,9 @@ export class GameScene extends Phaser.Scene {
     // Reset visuals
     this.playerSprite.setScale(1, 1);
     this.hideGameOverUI();
+
+    // Reset tutorial hints display
+    this.tutorialHints.reset();
 
     this.tweens.killTweensOf(this.hintText);
     this.hintText.setAlpha(1).setVisible(true);
@@ -1141,36 +1358,49 @@ export class GameScene extends Phaser.Scene {
     const score = this.scoreSystem.getScore();
     const highScore = this.scoreSystem.getHighScore();
 
-    // Draw panel background
-    const panelW = 260;
-    const panelH = 260;
-    const panelX = GAME_WIDTH / 2 - panelW / 2;
-    const panelY = GAME_HEIGHT / 2 - panelH / 2;
-    this.goPanel.clear();
-    this.goPanel.fillStyle(COLORS.ROAD_SURFACE, 0.95);
-    this.goPanel.fillRoundedRect(panelX, panelY, panelW, panelH, 16);
-    this.goPanel.lineStyle(2, COLORS.DOOR_FRAME, 0.5);
-    this.goPanel.strokeRoundedRect(panelX, panelY, panelW, panelH, 16);
-    this.goPanel.setVisible(true);
+    // Build score breakdown (GDD §3.3)
+    const bd = this.statsGatesPassed;
+    const perfCount = this.statsPerfectGates;
+    const breakdown: ScoreBreakdown = {
+      gates: bd,
+      gateScore: bd * SCORE_GATE_NORMAL,
+      perfects: perfCount,
+      perfectScore: perfCount * 25,
+      comboBonus: this.statsComboScore,
+      smallCollect: this.statsSmallCollectibles,
+      smallScore: this.statsSmallCollectibles * SCORE_COLLECTIBLE_SMALL,
+      largeCollect: this.statsLargeCollectibles,
+      largeScore: this.statsLargeCollectibles * SCORE_COLLECTIBLE_LARGE,
+      distance: this.statsDistanceAtGameOver,
+      distanceScore: this.statsDistanceAtGameOver * SCORE_DISTANCE_PER_UNIT,
+      remainingTower: this.statsRemainingTower,
+      remainingScore: this.statsRemainingTower * SCORE_REMAINING_TOWER_MULT,
+    };
 
-    this.goOverlay.setVisible(true);
-    this.goTitle.setVisible(true);
-    this.goScoreText.setText(`Score: ${score}`).setVisible(true);
-    this.goHighScoreText.setText(`Best: ${highScore}`).setVisible(true);
-    this.goGatesText.setText(`Gates Passed: ${this.gatesPassed}`).setVisible(true);
-    this.goRetryText.setVisible(true);
+    // Use cached gold value from triggerGameOver (avoid double calculation)
+    const goldEarned = this.lastGoldEarned;
 
-    // Pulsing retry text
-    this.tweens.add({
-      targets: this.goRetryText,
-      alpha: 0.4,
-      duration: 600,
-      yoyo: true,
-      repeat: -1,
+    // Show the V3 game-over panel
+    this.gameOverPanel.show({
+      score,
+      highScore,
+      gatesPassed: this.gatesPassed,
+      breakdown,
+      goldEarned,
     });
+
+    // Hide the old GO UI (keep it hidden)
+    this.goOverlay.setVisible(false);
+    this.goPanel.setVisible(false);
+    this.goTitle.setVisible(false);
+    this.goScoreText.setVisible(false);
+    this.goHighScoreText.setVisible(false);
+    this.goGatesText.setVisible(false);
+    this.goRetryText.setVisible(false);
   }
 
   private hideGameOverUI(): void {
+    this.gameOverPanel.hide();
     this.goOverlay.setVisible(false);
     this.goPanel.setVisible(false);
     this.goTitle.setVisible(false);
@@ -1181,5 +1411,103 @@ export class GameScene extends Phaser.Scene {
 
     this.tweens.killTweensOf(this.goRetryText);
     this.goRetryText.setAlpha(1);
+  }
+
+  // ================================================================
+  // V3: Tutorial Hints update (GDD §3.4)
+  // ================================================================
+
+  private updateTutorialHints(): void {
+    // Find the next unpassed gate
+    let nextGateHeight = 0;
+    let gateSpacingPx = 0;
+    for (const gate of this.gateManager.gates) {
+      if (!gate.passed) {
+        nextGateHeight = gate.requiredHeight;
+        gateSpacingPx = gate.worldX - PLAYER_SCREEN_X;
+        break;
+      }
+    }
+
+    const ctx: HintContext = {
+      towerHeight: Math.floor(this.player.towerHeight),
+      nextGateHeight,
+      combo: this.player.combo,
+      maxTower: this.player.maxTower,
+      playerState: this.player.state,
+      gateSpacing: gateSpacingPx,
+    };
+
+    this.tutorialHints.update(ctx);
+
+    // Tutorial step completion tracking
+    if (this.tutorialHints.isTutorialActive) {
+      const step = this.tutorialHints.currentTutorialStep;
+      if (step === 1 && this.gatesPassed >= 1) {
+        // First gate passed → move to step 2
+        if (this.tutorialStepCompleted < 1) {
+          this.tutorialStepCompleted = 1;
+          this.tutorialHints.advanceTutorial();
+        }
+      } else if (step === 2 && this.statsPerfectGates >= 1) {
+        // First perfect → move to step 3
+        if (this.tutorialStepCompleted < 2) {
+          this.tutorialStepCompleted = 2;
+          this.tutorialHints.advanceTutorial();
+        }
+      }
+    }
+  }
+
+  // ================================================================
+  // V3: Emergency collectible flash effect (GDD §4.6)
+  // ================================================================
+
+  private showEmergencyFlash(collectible: CollectibleData): void {
+    // Create a pulsing glow sprite at the emergency collectible position
+    // if we don't have one already
+    const existingSprite = this.collectibleSprites.get(
+      `emergency_${collectible.worldX.toFixed(1)}`,
+    );
+    if (existingSprite) return; // already being rendered
+
+    // Play a quick alert sound
+    this.audioSystem.playSfx(SFX.COLLECT_SMALL, { rate: 1.6 });
+
+    // Brief flash effect on screen edge
+    const flashRect = this.add.rectangle(
+      PLAYER_SCREEN_X + 80, GROUND_Y - 60, 40, 40,
+      0xffdd00, 0.3,
+    ).setDepth(15);
+
+    this.tweens.add({
+      targets: flashRect,
+      alpha: 0,
+      scaleX: 2,
+      scaleY: 2,
+      duration: 500,
+      onComplete: () => flashRect.destroy(),
+    });
+  }
+
+  // ================================================================
+  // V3: Navigate to upgrade shop (GDD §5.5)
+  // ================================================================
+
+  private openUpgradeShop(): void {
+    // Restore normal speed first
+    if (this.slowMoRestore) {
+      this.slowMoRestore();
+      this.slowMoRestore = null;
+    }
+    this.time.timeScale = 1;
+
+    // Save progress before switching scenes
+    this.progressSystem.save();
+
+    this.scene.start('UpgradeScene', {
+      goldSystem: this.goldSystem,
+      progressSystem: this.progressSystem,
+    });
   }
 }

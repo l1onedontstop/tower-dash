@@ -131,12 +131,14 @@ export const SEGMENT_RHYTHMS: SegmentRhythm[] = [
   //
   // 喘息门比上段峰值(~22)低 2 层 → 20 层。
   // 间距极紧，连续高门。
+  // 【v3】heightMax=Infinity — 实际门高由 computeGateHeightCap 动态约束，
+  // 不再被硬编码 25 截断。典型间距下 gateHeightCap 可到 15+。
   // ----------------------------------------------------------
   {
     minDist: 200,
     maxDist: 300,
     heightMin: 18,
-    heightMax: 25,
+    heightMax: Infinity,
     spacingMin: 10,
     spacingMax: 14,
     breathOffset: 2,
@@ -147,19 +149,21 @@ export const SEGMENT_RHYTHMS: SegmentRhythm[] = [
     highPressureHeight: 0,
     smallPerGateMin: 0,
     smallPerGateMax: 1,
-    largeEveryNGates: 0,
+    largeEveryNGates: 6,
   },
 
   // ----------------------------------------------------------
   // 第 5 段 (300+ u) — "传说区"
   //
-  // 不给喘息，纯随机，无拾取。
+  // 不给喘息，纯随机。
+  // 【v3】heightMax=Infinity — 实际门高由 computeGateHeightCap 动态约束。
+  // smallPerGateMin:0/Max:1 让 combo/distance bonus 能起效。
   // ----------------------------------------------------------
   {
     minDist: 300,
     maxDist: Infinity,
     heightMin: 20,
-    heightMax: 25,
+    heightMax: Infinity,
     spacingMin: 10,
     spacingMax: 14,
     breathOffset: 0,
@@ -169,7 +173,7 @@ export const SEGMENT_RHYTHMS: SegmentRhythm[] = [
     highPressureAt: 0,
     highPressureHeight: 0,
     smallPerGateMin: 0,
-    smallPerGateMax: 0,
+    smallPerGateMax: 1,
     largeEveryNGates: 0,
   },
 ];

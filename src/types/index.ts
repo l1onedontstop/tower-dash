@@ -144,6 +144,10 @@ export interface CollectibleData {
   worldY: number;
   type: 'small' | 'large' | 'combo';
   collected: boolean;
+  /** v3: pre-computed layer bonus (incorporates collectibleBoost). Falls back to static lookup if absent. */
+  layers?: number;
+  /** v3: marks emergency collectibles for special visual treatment (blinking effect). */
+  isEmergency?: boolean;
 }
 
 /** Outcome of a gate passage check */

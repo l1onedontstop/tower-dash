@@ -1,6 +1,6 @@
 // ============================================================
-// Tower Dash — Game Constants (GDD v2.0)
-// All numeric values sourced from docs/GDD.md sections 4.1–4.4
+// Tower Dash — Game Constants (GDD v3 Part B)
+// All numeric values sourced from docs/GDD-v3.md section 4.
 // ============================================================
 
 // ---- Core speeds (GDD 4.1) ----
@@ -9,13 +9,121 @@ export const DASH_SPEED = 18; // u/s, release-triggered
 
 // ---- Tower / stacking (GDD 4.1) ----
 export const STACK_INTERVAL = 0.12; // seconds per layer
+/** @deprecated Use getStackRate(upgradeLevel) for v3 upgrade-aware stacking. */
 export const STACK_RATE = 1 / STACK_INTERVAL; // ~8.33 layers/s
+/** @deprecated Use getMaxTower(distance, upgradeLevel) for v3 infinite-score ceiling. */
 export const MAX_TOWER = 25; // max layers
 export const INITIAL_TOWER = 1; // starting layers
 
 // ---- Perfect pass window (GDD 4.4) ----
 // gateHeight <= towerHeight <= gateHeight + PERFECT_WINDOW → perfect
+/** @deprecated Use getPerfectWindow(upgradeLevel) for v3 upgrade-aware window. */
 export const PERFECT_WINDOW = 2;
+
+// ============================================================
+// v3 Part B — Infinite Score Math Layer (GDD §4.2–4.6)
+// ============================================================
+
+/** Minimum gate height to keep challenge (GDD §4.5). */
+export const MIN_GATE_HEIGHT = 3;
+
+// ---- GDD §4.2: Tower cap grows with distance + upgrade level ----
+
+/**
+ * Dynamic tower height cap.
+ *
+ * Formula (GDD §4.2 + §5.3 upgrade #4):
+ *   MAX_TOWER(distance, upgradeLevel) =
+ *     25 + floor(max(0, distance − 150) / 50) × 3
+ *        + floor((upgradeLevel − 1) × 0.5)
+ *
+ * @param distance   Current game distance in units.
+ * @param upgradeLevel  Upgrade level for "Max Tower Bonus" (1–25, default 1).
+ * @returns Tower layer cap at this distance.
+ */
+export function getMaxTower(distance: number, upgradeLevel: number = 1): number {
+  const distanceBonus = Math.max(0, distance - 150);
+  const distanceTiers = Math.floor(distanceBonus / 50) * 3;
+  const upgradeBonus = Math.floor((upgradeLevel - 1) * 0.5);
+  return 25 + distanceTiers + upgradeBonus;
+}
+
+// ---- GDD §5.3 upgrade #3: Perfect window grows with upgrade level ----
+
+/**
+ * Perfect-pass tolerance window.
+ *
+ * Formula (GDD §5.3 upgrade #3):
+ *   PERFECT_WINDOW(upgradeLevel) = 2 + floor((upgradeLevel − 1) × 0.2)
+ *
+ * A pass is "perfect" when tower ∈ [gateHeight, gateHeight + perfectWindow].
+ *
+ * @param upgradeLevel  Upgrade level for "Perfect Window" (1–25, default 1).
+ * @returns Integer window size.
+ */
+export function getPerfectWindow(upgradeLevel: number = 1): number {
+  return 2 + Math.floor((upgradeLevel - 1) * 0.2);
+}
+
+// ---- GDD §5.3 upgrade #1: Stack rate grows with upgrade level ----
+
+/**
+ * Tower stack rate (layers per second).
+ *
+ * Formula (GDD §5.3 upgrade #1):
+ *   STACK_RATE(upgradeLevel) = 8.33 + (upgradeLevel − 1) × 0.25
+ *
+ * @param upgradeLevel  Upgrade level for "Stack Speed" (1–25, default 1).
+ * @returns Stack rate in layers/second.
+ */
+export function getStackRate(upgradeLevel: number = 1): number {
+  return 8.33 + (upgradeLevel - 1) * 0.25;
+}
+
+// ---- GDD §5.3 upgrade #5: Collectible effect multiplier ----
+
+/**
+ * Collectible layer bonus multiplier.
+ *
+ * Formula (GDD §5.3 upgrade #5):
+ *   COLLECTIBLE_BOOST(upgradeLevel) = 1.0 + (upgradeLevel − 1) × 0.04
+ *
+ * @param upgradeLevel  Upgrade level for "Collectible Effect" (1–25, default 1).
+ * @returns Multiplier in range [1.0, 2.0).
+ */
+export function getCollectibleBoost(upgradeLevel: number = 1): number {
+  return 1.0 + (upgradeLevel - 1) * 0.04;
+}
+
+// ---- GDD §4.5: Gate-height cap helper ----
+
+/**
+ * Compute the dynamic gate-height cap that guarantees "perfect play = infinite score".
+ *
+ * Formula (GDD §4.5):
+ *   cap = min(maxTower − perfectWindow − 1,
+ *             R_prev + stackRate × (spacing / DASH_SPEED) − 1)
+ *   result = max(MIN_GATE_HEIGHT, cap)
+ *
+ * @param maxTower      Current MAX_TOWER(distance, upgradeLevel).
+ * @param perfectWindow Current PERFECT_WINDOW(upgradeLevel).
+ * @param stackRate     Current STACK_RATE(upgradeLevel).
+ * @param spacing       Gate spacing in units (from GateManager.getSpacingForDistance).
+ * @param rPrev         Remaining tower after previous gate pass (0 if unknown).
+ * @returns Maximum allowed gate height for this position.
+ */
+export function computeGateHeightCap(
+  maxTower: number,
+  perfectWindow: number,
+  stackRate: number,
+  spacing: number,
+  rPrev: number,
+): number {
+  const hardCap = maxTower - perfectWindow - 1;
+  const reachableCap = rPrev + stackRate * (spacing / DASH_SPEED) - 1;
+  const cap = Math.min(hardCap, reachableCap);
+  return Math.max(MIN_GATE_HEIGHT, Math.floor(cap));
+}
 
 // ---- Gate generation (GDD 4.2) ----
 // Note: Gate height generation has been replaced by GateRhythm (src/game/gateRhythm.ts)

@@ -10,7 +10,7 @@ const page = await browser.newPage({
   isMobile: true,
   hasTouch: true,
 });
-await page.goto('https://l1ondontstop.github.io/tower-dash/', { waitUntil: 'load', timeout: 30000 });
+await page.goto('https://l1onedontstop.github.io/tower-dash/', { waitUntil: 'load', timeout: 30000 });
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${OUT}/01_开局.png` });
 

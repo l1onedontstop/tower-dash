@@ -5,18 +5,40 @@
 // 不再纯随机生成门高，而是跟踪上一个门的高度，
 // 在段边界插入喘息门，在段内执行拉升→平台节奏。
 //
+// 【v3 Part B — GDD §4.5】新增动态门高上限约束。
+// 核心保证：只要玩家操作完美，理论上能永远玩下去。
+//
 // 核心算法（优先级从高到低）：
 //   1. 前 3 道门 → 显式高度（3/4/5），按索引匹配
 //   2. 待处理的喘息门（跨段时未触发则延迟到下一道门）
 //   3. 到达 highPressureAt → 高压门（一次性）
 //   4. rewardGateEvery 触发 → 低奖励门
 //   5. 普通门 → surgeStep 爬升 + 随机抖动 + 偶尔下探
+//   6. 【v3】约束检查 → clampGateHeight 保底可过性
 // ============================================================
 
 import { SEGMENT_RHYTHMS, getSegmentIndexForDistance } from './levelConfig';
+import { computeGateHeightCap, MIN_GATE_HEIGHT } from './constants';
 
 /** Explicit heights for the first 3 gates (GDD §5.2: "我懂了" 教学感) */
 const EXPLICIT_FIRST_GATES = [3, 4, 5];
+
+/**
+ * Gate height constraint parameters (v3 Part B — GDD §4.5).
+ * Pass these to getNextHeight() to enable dynamic clamping.
+ */
+export interface GateHeightConstraints {
+  /** Gate spacing in game units (from GateManager.getSpacingForDistance). */
+  spacing: number;
+  /** Current max tower cap: getMaxTower(distance, upgradeLevel). */
+  maxTower: number;
+  /** Current perfect window: getPerfectWindow(upgradeLevel). */
+  perfectWindow: number;
+  /** Current stack rate: getStackRate(upgradeLevel). */
+  stackRate: number;
+  /** Remaining tower after the previous gate was passed (0 if first gate or unknown). */
+  rPrev: number;
+}
 
 export class GateRhythm {
   private totalGatesGenerated = 0;
@@ -42,7 +64,18 @@ export class GateRhythm {
     this.breathGatePending = false;
   }
 
-  getNextHeight(distance: number): number {
+  /**
+   * Generate the next gate height.
+   *
+   * When `constraints` are provided (v3), the generated height is clamped
+   * to guarantee that a perfectly-playing human can always pass the gate
+   * (GDD §4.5 fair-failure principle).
+   *
+   * @param distance     Current game distance in units.
+   * @param constraints  Optional v3 gate-height constraints.
+   *                     Omit for v2-compatible (unconstrained) behavior.
+   */
+  getNextHeight(distance: number, constraints?: GateHeightConstraints): number {
     const segIdx = getSegmentIndexForDistance(distance);
     const seg = SEGMENT_RHYTHMS[segIdx];
 
@@ -60,12 +93,14 @@ export class GateRhythm {
       this.breathGatePending = seg.breathOffset > 0 && this.prevSegmentPeak > 0;
     }
 
+    let rawHeight: number;
+
     // ---- PRIORITY 1: Explicit first gates ----
     if (this.totalGatesGenerated < EXPLICIT_FIRST_GATES.length) {
-      const h = EXPLICIT_FIRST_GATES[this.totalGatesGenerated];
-      this.commitGate(h);
-      // Don't clear breathGatePending — it stays pending for the next gate
-      return h;
+      rawHeight = EXPLICIT_FIRST_GATES[this.totalGatesGenerated];
+      rawHeight = this.applyConstraint(rawHeight, constraints);
+      this.commitGate(rawHeight);
+      return rawHeight;
     }
 
     // ---- PRIORITY 2: Pending breath gate (may have been deferred by explicit gates) ----
@@ -75,8 +110,9 @@ export class GateRhythm {
         seg.heightMin,
         this.prevSegmentPeak - seg.breathOffset,
       );
-      this.commitGate(breathHeight);
-      return breathHeight;
+      rawHeight = this.applyConstraint(breathHeight, constraints);
+      this.commitGate(rawHeight);
+      return rawHeight;
     }
 
     // ---- PRIORITY 3: High-pressure gate (one-shot) ----
@@ -86,26 +122,53 @@ export class GateRhythm {
       distance >= seg.highPressureAt
     ) {
       this.highPressurePlaced = true;
-      const h = seg.highPressureHeight;
-      this.commitGate(h);
-      return h;
+      rawHeight = this.applyConstraint(seg.highPressureHeight, constraints);
+      this.commitGate(rawHeight);
+      return rawHeight;
     }
 
     // ---- PRIORITY 4: Reward gate ----
     this.rewardGateCounter++;
     if (seg.rewardGateEvery > 0 && this.rewardGateCounter >= seg.rewardGateEvery) {
       this.rewardGateCounter = 0;
-      const h = seg.rewardGateHeight;
-      this.lastGateHeight = h;
+      rawHeight = this.applyConstraint(seg.rewardGateHeight, constraints);
+      this.lastGateHeight = rawHeight;
       this.totalGatesGenerated++;
       this.gatesInSegment++;
-      return h;
+      return rawHeight;
     }
 
     // ---- PRIORITY 5: Normal gate with surge climb ----
-    const height = this.generateNormalGate(seg);
-    this.commitGate(height);
-    return height;
+    rawHeight = this.generateNormalGate(seg);
+    rawHeight = this.applyConstraint(rawHeight, constraints);
+    this.commitGate(rawHeight);
+    return rawHeight;
+  }
+
+  // ---- v3: Clamp height to guarantee fair-failure ----
+
+  /**
+   * Apply the dynamic gate-height cap (GDD §4.5).
+   *
+   * When constraints are provided, the raw height is clamped so that
+   * a perfectly-playing human can always pass. Returns the raw height
+   * unchanged when constraints are absent (v2 backward-compatible).
+   */
+  private applyConstraint(rawHeight: number, constraints?: GateHeightConstraints): number {
+    if (!constraints) return rawHeight;
+
+    const cap = computeGateHeightCap(
+      constraints.maxTower,
+      constraints.perfectWindow,
+      constraints.stackRate,
+      constraints.spacing,
+      constraints.rPrev,
+    );
+
+    // Clamp: never below MIN_GATE_HEIGHT (computeGateHeightCap already guarantees this)
+    // but also never exceed the raw height (we only cap DOWN, never raise UP)
+    const clamped = Math.min(rawHeight, cap);
+    return Math.max(MIN_GATE_HEIGHT, clamped);
   }
 
   private commitGate(height: number): void {

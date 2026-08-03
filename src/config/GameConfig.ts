@@ -3,6 +3,7 @@ import { GAME_WIDTH, GAME_HEIGHT } from '../types';
 import { BootScene } from '../scenes/BootScene';
 import { PreloadScene } from '../scenes/PreloadScene';
 import { GameScene } from '../scenes/GameScene';
+import { UpgradeScene } from '../scenes/UpgradeScene';
 
 /**
  * Central game configuration.
@@ -44,5 +45,5 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
     activePointers: 1, // single touch for hypercasual
   },
 
-  scene: [BootScene, PreloadScene, GameScene],
+  scene: [BootScene, PreloadScene, GameScene, UpgradeScene],
 };
