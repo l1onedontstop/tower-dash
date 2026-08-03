@@ -178,14 +178,20 @@ export class Hud {
   // ── Events ────────────────────────────────────────────────
 
   private subscribe(): void {
-    this.scene.game.events.on(
-      GameEvents.SCORE_CHANGED,
-      (payload: { score: number; highScore: number; delta: number }) => {
-        if (this.destroyed) return;
-        this.scoreText.setText(String(payload.score));
-        this.highScoreText.setText(this.formatHighScore(payload.highScore));
-      },
-    );
+    const handler = (payload: { score: number; highScore: number; delta: number }) => {
+      if (this.destroyed) return;
+      this.scoreText.setText(String(payload.score));
+      this.highScoreText.setText(this.formatHighScore(payload.highScore));
+    };
+    this.scene.game.events.on(GameEvents.SCORE_CHANGED, handler);
+    // Must unregister from the *global* game events when this scene shuts
+    // down. Otherwise a restarted GameScene's ScoreSystem.reset() re-fires
+    // SCORE_CHANGED into the destroyed HUD's text objects, crashing with
+    // "Cannot read properties of null (reading 'drawImage')" and freezing
+    // the next run.
+    this.scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scene.game.events.off(GameEvents.SCORE_CHANGED, handler);
+    });
   }
 
   // ── Public API ────────────────────────────────────────────

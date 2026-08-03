@@ -118,10 +118,15 @@ export class UpgradeScene extends Phaser.Scene {
       .on('pointerover', () => this.backBtn.setColor('#55ff88'))
       .on('pointerout', () => this.backBtn.setColor('#2ecc71'));
 
-    // Listen for gold changes
-    this.game.events.on('gold-changed', () => {
+    // Listen for gold changes (and unregister on shutdown — this listener
+    // lives on the global emitter and would otherwise leak across visits).
+    const goldHandler = () => {
       this.updateGoldDisplay();
       this.refreshCards();
+    };
+    this.game.events.on('gold-changed', goldHandler);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.game.events.off('gold-changed', goldHandler);
     });
   }
 
