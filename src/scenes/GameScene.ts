@@ -811,11 +811,23 @@ export class GameScene extends Phaser.Scene {
 
     const picked = this.collectibleManager.checkCollection(playerCX, playerCY, halfW, halfH);
     if (picked) {
-      // V3.2: Use slot-aware addTower (respectSlot=true) to avoid pushing tower past slot upper bound
       const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
       const boost = getCollectibleBoost(boostLv);
       const layers = CollectibleManager.getCollectedLayers(picked, boost);
-      this.player.addTower(layers, true); // respectSlot: prevent collectible from causing crash_high
+
+      // v3.3: Collectibles RESCUE, never interfere. Tower layers only fill
+      // toward the next gate when the player is under-stacked; once tower >=
+      // gate the player is aiming inside the slot window, so collectibles stop
+      // touching tower height and only give score/gold. This removes the
+      // "pickup broke my tower aim" complaint without gutting collectibles.
+      let gained = 0;
+      let nextGate = 0;
+      for (const gate of this.gateManager.gates) if (!gate.passed) { nextGate = gate.requiredHeight; break; }
+      if (nextGate > 0 && this.player.towerHeight < nextGate) {
+        const room = nextGate - this.player.towerHeight;
+        gained = Math.min(layers, room, this.player.maxTower - this.player.towerHeight);
+        this.player.towerHeight += gained; // fill toward the gate, never past it
+      }
 
       // Track for breakdown
       this.statsCollectiblesCollected++;
@@ -826,12 +838,12 @@ export class GameScene extends Phaser.Scene {
       if (picked.type === 'small') {
         this.scoreSystem.addScore(SCORE_COLLECTIBLE_SMALL);
         this.audioSystem.playSfx(SFX.COLLECT_SMALL);
-        this.showFloatingText(`+${layers}`, picked.worldX, picked.worldY, '#44ff44');
+        this.showFloatingText(gained > 0 ? `+${Math.floor(gained)}` : `+${SCORE_COLLECTIBLE_SMALL}分`, picked.worldX, picked.worldY, '#44ff44');
         this.statsSmallCollectibles++;
       } else if (picked.type === 'large') {
         this.scoreSystem.addScore(SCORE_COLLECTIBLE_LARGE);
         this.audioSystem.playSfx(SFX.COLLECT_LARGE);
-        this.showFloatingText(`+${layers}`, picked.worldX, picked.worldY, '#ffaa00');
+        this.showFloatingText(gained > 0 ? `+${Math.floor(gained)}` : `+${SCORE_COLLECTIBLE_LARGE}分`, picked.worldX, picked.worldY, '#ffaa00');
         // Extra particle burst for large collectible
         Juice.particleBurst(this, picked.worldX, picked.worldY, COLORS.COLLECT_LARGE, 12);
         this.statsLargeCollectibles++;

@@ -6,6 +6,11 @@
 // ---- Core speeds (GDD 4.1) ----
 export const SLIDE_SPEED = 5; // u/s, auto-advance
 export const DASH_SPEED = 18; // u/s, release-triggered
+// v3.3: Dash is a *burst* — after release the player shoots forward at
+// DASH_SPEED for this long, then eases back to SLIDE_SPEED. Without this,
+// a release keeps the player dashing into the next gate with no time to
+// rebuild the tower (skill play died at gate 3-4 in self-play).
+export const DASH_BURST_DURATION = 0.9; // seconds of full dash after release
 
 // ---- Tower / stacking (GDD 4.1) ----
 export const STACK_INTERVAL = 0.12; // seconds per layer

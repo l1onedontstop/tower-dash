@@ -10,6 +10,7 @@ import { PlayerState } from '../types';
 import {
   SLIDE_SPEED,
   DASH_SPEED,
+  DASH_BURST_DURATION,
   STACK_RATE as DEFAULT_STACK_RATE,
   MAX_TOWER as DEFAULT_MAX_TOWER,
   INITIAL_TOWER,
@@ -41,12 +42,28 @@ export class Player {
   /** Whether DASH_STACK auto-stop is active (tower exceeded slot upper bound). */
   dashStackBlocked: boolean = false;
 
+  /** v3.3: seconds of full-speed dash remaining after a release. When it
+   *  reaches 0 the player eases back to SLIDE_SPEED, giving time to rebuild
+   *  the tower before the next gate. */
+  private dashBurstRemaining: number = 0;
+
   // ---- Public API ----
 
   /** Call every frame with delta in seconds. Grows tower if holding. */
   update(dt: number): void {
     // Smooth speed transition (GDD 8.3: smooth, not instant)
     this.speed += (this.targetSpeed - this.speed) * Math.min(SPEED_LERP_FACTOR * dt, 1);
+
+    // ---- v3.3: dash burst expiry — ease back to slide for rebuild room ----
+    if (this.state === PlayerState.DASH || this.state === PlayerState.DASH_STACK) {
+      if (this.dashBurstRemaining > 0) {
+        this.dashBurstRemaining -= dt;
+        if (this.dashBurstRemaining <= 0) {
+          this.dashBurstRemaining = 0;
+          this.targetSpeed = SLIDE_SPEED;
+        }
+      }
+    }
 
     // ---- v3.2: DASH_STACK auto-stop check ----
     this.dashStackBlocked = false;
@@ -159,12 +176,14 @@ export class Player {
         this.isHolding = false;
         this.isDashing = true;
         this.targetSpeed = DASH_SPEED;
+        this.dashBurstRemaining = DASH_BURST_DURATION;
         break;
       case PlayerState.DASH_STACK:
         this.state = PlayerState.DASH;
         this.isHolding = false;
         this.isDashing = true;
         this.targetSpeed = DASH_SPEED;
+        this.dashBurstRemaining = DASH_BURST_DURATION;
         break;
       // SLIDE / DASH: not holding, no transition
     }
@@ -201,6 +220,8 @@ export class Player {
     this._nextGateHeight = 0;
     this._slotWindow = 3;
     this.dashStackBlocked = false;
+    // v3.3: Reset dash burst
+    this.dashBurstRemaining = 0;
   }
 
   /** Get the current tower height as integer layers (floor) for visual display */
