@@ -197,19 +197,21 @@ export function towerIndicatorColor(tower: number): number {
  * @param totalLayers — total layers in the tower (controls interpolation)
  * @returns Phaser-compatible colour number
  */
-export function towerBlockColor(layerIndex: number, totalLayers: number): number {
-  if (totalLayers <= 1) return COLORS.TOWER_BASE;
+export function towerBlockColor(layerIndex: number, totalLayers: number, startColor?: number, endColor?: number): number {
+  const start = startColor ?? COLORS.TOWER_BASE;
+  const end = endColor ?? COLORS.TOWER_TOP;
+  if (totalLayers <= 1) return start;
   const t = layerIndex / (totalLayers - 1);
   return Phaser.Display.Color.Interpolate.ColorWithColor(
     new Phaser.Display.Color(
-      ((COLORS.TOWER_BASE >> 16) & 0xff),
-      ((COLORS.TOWER_BASE >> 8) & 0xff),
-      (COLORS.TOWER_BASE & 0xff),
+      ((start >> 16) & 0xff),
+      ((start >> 8) & 0xff),
+      (start & 0xff),
     ),
     new Phaser.Display.Color(
-      ((COLORS.TOWER_TOP >> 16) & 0xff),
-      ((COLORS.TOWER_TOP >> 8) & 0xff),
-      (COLORS.TOWER_TOP & 0xff),
+      ((end >> 16) & 0xff),
+      ((end >> 8) & 0xff),
+      (end & 0xff),
     ),
     1,
     t,

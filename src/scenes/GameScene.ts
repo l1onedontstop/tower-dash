@@ -31,6 +31,7 @@ import {
   SCORE_REMAINING_TOWER_MULT,
   SCORE_COMBO_MULT,
   FIRST_GATE_DISTANCE,
+  DASH_BURST_DURATION,
   SFX,
   BGM_GAMEPLAY,
   getMaxTower,
@@ -57,6 +58,14 @@ import { GameOverPanel, ScoreBreakdown } from '../ui/GameOverPanel';
 import { GoldSystem } from '../systems/gold/GoldSystem';
 import { ProgressSystem } from '../systems/progress/ProgressSystem';
 import { getStartingTower } from '../systems/progress/ProgressSystem';
+import { getSlotWindowBonus, getDashBurstBonus, getStackRateBonus, getCollectibleMult } from '../systems/progress/characters';
+import { getSkinColors } from '../systems/progress/skins';
+import { getMapPalette } from '../systems/progress/maps';
+import type { CharacterId } from '../systems/progress/characters';
+import type { SkinId } from '../systems/progress/skins';
+import type { MapId } from '../systems/progress/maps';
+import type { SkinColors } from '../systems/progress/skins';
+import type { MapPalette } from '../systems/progress/maps';
 import type { CollectibleData } from '../types';
 
 /**
@@ -117,6 +126,14 @@ export class GameScene extends Phaser.Scene {
   // ---- V3 Economy systems ----
   private goldSystem!: GoldSystem;
   private progressSystem!: ProgressSystem;
+
+  // ---- V3.4 Meta-progression state (read once at start) ----
+  private selectedCharId!: CharacterId;
+  private selectedSkinId!: SkinId;
+  private selectedMapId!: MapId;
+  private selectedSkinColors!: SkinColors;
+  private selectedMapPalette!: MapPalette;
+
   // ---- V3.2 Slot window indicator ----
   private slotIndicator!: SlotIndicator;
   private lastGoldEarned: number = 0;
@@ -157,6 +174,18 @@ export class GameScene extends Phaser.Scene {
     super({ key: 'GameScene' });
   }
 
+  // ---- V3.4 Meta-progression helpers ----
+
+  /** Slot window with character skill bonus applied. */
+  private effectiveSlotWindow(upgradeLevel: number): number {
+    return getSlotWindow(upgradeLevel) + getSlotWindowBonus(this.selectedCharId);
+  }
+
+  /** Stack rate with character skill bonus applied. */
+  private effectiveStackRate(upgradeLevel: number): number {
+    return getStackRate(upgradeLevel) + getStackRateBonus(this.selectedCharId);
+  }
+
   // ================================================================
   // CREATE
   // ================================================================
@@ -177,6 +206,16 @@ export class GameScene extends Phaser.Scene {
       this.goldSystem = new GoldSystem(this.game);
       this.progressSystem = new ProgressSystem(this.goldSystem);
     }
+
+    // ---- V3.4: Read meta-progression selections ----
+    const selChar = this.progressSystem.getSelectedCharacter();
+    this.selectedCharId = selChar.id;
+    const selSkin = this.progressSystem.getSelectedSkin();
+    this.selectedSkinId = selSkin.id;
+    this.selectedSkinColors = getSkinColors(this.selectedSkinId);
+    const selMap = this.progressSystem.getSelectedMap();
+    this.selectedMapId = selMap.id;
+    this.selectedMapPalette = getMapPalette(this.selectedMapId);
 
     // ---- Init game state ----
     this.player = new Player();
@@ -344,23 +383,24 @@ export class GameScene extends Phaser.Scene {
   // ================================================================
 
   private createBackground(): void {
-    // Sky gradient: top→bottom (BG_SKY_TOP → BG_SKY_BOTTOM)
+    const pal = this.selectedMapPalette;
+    // Sky gradient: top→bottom (uses map palette)
     const sky = this.add.graphics().setDepth(-1);
     const steps = 40;
     const stepH = ROAD_Y / steps;
     for (let i = 0; i < steps; i++) {
       const t = i / (steps - 1);
       const r = Phaser.Math.Interpolation.Linear([
-        (COLORS.BG_SKY_TOP >> 16) & 0xff,
-        (COLORS.BG_SKY_BOTTOM >> 16) & 0xff,
+        (pal.skyTop >> 16) & 0xff,
+        (pal.skyBottom >> 16) & 0xff,
       ], t);
       const g = Phaser.Math.Interpolation.Linear([
-        (COLORS.BG_SKY_TOP >> 8) & 0xff,
-        (COLORS.BG_SKY_BOTTOM >> 8) & 0xff,
+        (pal.skyTop >> 8) & 0xff,
+        (pal.skyBottom >> 8) & 0xff,
       ], t);
       const b = Phaser.Math.Interpolation.Linear([
-        COLORS.BG_SKY_TOP & 0xff,
-        COLORS.BG_SKY_BOTTOM & 0xff,
+        pal.skyTop & 0xff,
+        pal.skyBottom & 0xff,
       ], t);
       const color = (r << 16) | (g << 8) | b;
       sky.fillStyle(color, 1);
@@ -369,15 +409,15 @@ export class GameScene extends Phaser.Scene {
 
     // Far mountains — low alpha, slow parallax (*0.3)
     this.mountainFarGfx = this.add.graphics().setDepth(-0.8);
-    this.drawMountainRange(this.mountainFarGfx, COLORS.BG_MOUNTAIN_FAR, 0.3, ROAD_Y + 20, 80, 180, 5);
+    this.drawMountainRange(this.mountainFarGfx, pal.farMountain, 0.3, ROAD_Y + 20, 80, 180, 5);
 
     // Near mountains — medium alpha, fast parallax (*0.6)
     this.mountainNearGfx = this.add.graphics().setDepth(-0.5);
-    this.drawMountainRange(this.mountainNearGfx, COLORS.BG_MOUNTAIN_NEAR, 0.45, ROAD_Y + 40, 60, 120, 7);
+    this.drawMountainRange(this.mountainNearGfx, pal.nearMountain, 0.45, ROAD_Y + 40, 60, 120, 7);
 
-    // Clouds — small rounds at alpha 0.3
+    // Clouds — small rounds at alpha 0.3 (uses map palette cloud tint)
     this.cloudGfx = this.add.graphics().setDepth(-0.3);
-    this.drawClouds(this.cloudGfx);
+    this.drawClouds(this.cloudGfx, pal.cloud);
   }
 
   private drawMountainRange(
@@ -433,9 +473,10 @@ export class GameScene extends Phaser.Scene {
     gfx.fillPath();
   }
 
-  private drawClouds(gfx: Phaser.GameObjects.Graphics): void {
+  private drawClouds(gfx: Phaser.GameObjects.Graphics, tintColor?: number): void {
     gfx.clear();
-    gfx.fillStyle(COLORS.BG_CLOUD, 0.35);
+    const cloudColor = tintColor ?? COLORS.BG_CLOUD;
+    gfx.fillStyle(cloudColor, 0.35);
 
     // Fixed cloud positions — each cloud is 2-3 flat overlapping ellipses
     const clouds = [
@@ -477,6 +518,8 @@ export class GameScene extends Phaser.Scene {
       .tileSprite(0, ROAD_Y, GAME_WIDTH, GAME_HEIGHT - ROAD_Y, 'tex_road_tile')
       .setOrigin(0, 0)
       .setDepth(0);
+    // V3.4: Tint road to match map palette
+    this.roadTile.setTint(this.selectedMapPalette.road);
   }
 
   private createPlayerSprite(): void {
@@ -501,16 +544,19 @@ export class GameScene extends Phaser.Scene {
     const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
 
     const maxTower = getMaxTower(this.distance, towerBonusLv);
-    const stackRate = getStackRate(stackLv);
+    const stackRate = this.effectiveStackRate(stackLv);
     this.player.setMaxTower(maxTower);
     this.player.setStackRate(stackRate);
+
+    // V3.4: Apply character dash burst bonus
+    this.player.setDashBurstDuration(DASH_BURST_DURATION + getDashBurstBonus(this.selectedCharId));
 
     // V3.2: Update slot-aware DASH_STACK auto-stop info
     let nextGateH = 0;
     for (const gate of this.gateManager.gates) {
       if (!gate.passed) { nextGateH = gate.requiredHeight; break; }
     }
-    const slotWin = getSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow'));
+    const slotWin = this.effectiveSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow'));
     this.player.setNextGateSlot(nextGateH, slotWin);
     this.slotIndicator.update(nextGateH, slotWin, this.player.towerHeight);
 
@@ -623,8 +669,8 @@ export class GameScene extends Phaser.Scene {
     while (this.nextGateSpawnDist <= maxGenDist) {
       // ---- V3.2: Compute per-gate constraints with slot window ----
       const maxTower = getMaxTower(this.nextGateSpawnDist, towerBonusLv);
-      const slotWindow = getSlotWindow(perfWinLv);
-      const stackRate = getStackRate(stackLv);
+      const slotWindow = this.effectiveSlotWindow(perfWinLv);
+      const stackRate = this.effectiveStackRate(stackLv);
 
       const spacing = GateManager.getSpacingForDistance(this.nextGateSpawnDist);
 
@@ -688,9 +734,9 @@ export class GameScene extends Phaser.Scene {
   // ================================================================
 
   private checkGatePassage(playerRightEdge: number): void {
-    // V3.2: Dynamic slot window
+    // V3.2: Dynamic slot window + V3.4 character bonus
     const perfWinLv = this.progressSystem.getUpgradeLevel('perfectWindow');
-    const slotWindow = getSlotWindow(perfWinLv);
+    const slotWindow = this.effectiveSlotWindow(perfWinLv);
 
     for (const gate of this.gateManager.gates) {
       if (gate.passed) continue;
@@ -835,20 +881,26 @@ export class GameScene extends Phaser.Scene {
       // Juice: squashStretch on player sprite
       Juice.squashStretch(this, this.playerSprite, 1.3, 0.7, 80);
 
+      // V3.4: Collectible score/gold multiplier from character skill
+      const collMult = getCollectibleMult(this.selectedCharId);
+
       if (picked.type === 'small') {
-        this.scoreSystem.addScore(SCORE_COLLECTIBLE_SMALL);
+        const smallScore = Math.floor(SCORE_COLLECTIBLE_SMALL * collMult);
+        this.scoreSystem.addScore(smallScore);
         this.audioSystem.playSfx(SFX.COLLECT_SMALL);
-        this.showFloatingText(gained > 0 ? `+${Math.floor(gained)}` : `+${SCORE_COLLECTIBLE_SMALL}分`, picked.worldX, picked.worldY, '#44ff44');
+        this.showFloatingText(gained > 0 ? `+${Math.floor(gained)}` : `+${smallScore}分`, picked.worldX, picked.worldY, '#44ff44');
         this.statsSmallCollectibles++;
       } else if (picked.type === 'large') {
-        this.scoreSystem.addScore(SCORE_COLLECTIBLE_LARGE);
+        const largeScore = Math.floor(SCORE_COLLECTIBLE_LARGE * collMult);
+        this.scoreSystem.addScore(largeScore);
         this.audioSystem.playSfx(SFX.COLLECT_LARGE);
-        this.showFloatingText(gained > 0 ? `+${Math.floor(gained)}` : `+${SCORE_COLLECTIBLE_LARGE}分`, picked.worldX, picked.worldY, '#ffaa00');
+        this.showFloatingText(gained > 0 ? `+${Math.floor(gained)}` : `+${largeScore}分`, picked.worldX, picked.worldY, '#ffaa00');
         // Extra particle burst for large collectible
         Juice.particleBurst(this, picked.worldX, picked.worldY, COLORS.COLLECT_LARGE, 12);
         this.statsLargeCollectibles++;
       } else {
-        this.scoreSystem.addScore(SCORE_COLLECTIBLE_COMBO);
+        const comboScore = Math.floor(SCORE_COLLECTIBLE_COMBO * collMult);
+        this.scoreSystem.addScore(comboScore);
         this.player.incrementCombo();
         this.audioSystem.playSfx(SFX.COLLECT_SMALL, { rate: 1.3 });
         this.showFloatingText(`Combo +${layers}!`, picked.worldX, picked.worldY, '#ff44ff');
@@ -908,16 +960,21 @@ export class GameScene extends Phaser.Scene {
     this.statsDistanceAtGameOver = Math.floor(this.distance);
     this.statsRemainingTower = Math.floor(this.player.towerHeight);
 
-    // ---- V3-C: Calculate gold earnings ----
-    const goldEarned = this.goldSystem.calculateEarnings(
+    // ---- V3-C: Calculate gold earnings (V3.4: collector doubles gold) ----
+    const baseGold = this.goldSystem.calculateEarnings(
       this.statsGatesPassed,
       this.statsPerfectGates,
       this.statsMaxCombo,
       this.statsCollectiblesCollected,
       this.statsDistanceAtGameOver,
     );
+    const collGoldMult = getCollectibleMult(this.selectedCharId);
+    const goldEarned = Math.floor(baseGold * collGoldMult);
     this.goldSystem.addGold(goldEarned);
     this.lastGoldEarned = goldEarned;
+
+    // V3.4: Add cumulative score for map unlock progress
+    this.progressSystem.addTotalScore(this.scoreSystem.getScore());
 
     // Save progress unconditionally (GDD 5.6: persist gold even before tutorial completion)
     this.progressSystem.incrementGamesPlayed();
@@ -1044,6 +1101,8 @@ export class GameScene extends Phaser.Scene {
   private syncPlayerVisuals(): void {
     const sprite = this.playerSprite;
     sprite.setPosition(PLAYER_SCREEN_X, GROUND_Y);
+    // V3.4: Apply skin player tint
+    sprite.setTint(this.selectedSkinColors.playerTint);
 
     // Squash & stretch idle animation while stacking
     if (this.player.isHolding && !this.player.isDashing) {
@@ -1093,7 +1152,8 @@ export class GameScene extends Phaser.Scene {
       const spr = this.towerSprites[i];
       const layerY = towerBaseY - (i + 1) * TOWER_LAYER_HEIGHT + TOWER_LAYER_HEIGHT / 2;
       const wobble = this.player.isHolding ? Math.sin(this.time.now * 0.015 + i * 0.7) * 1.5 : 0;
-      const color = towerBlockColor(i, Math.max(displayedLayers, 1));
+      const color = towerBlockColor(i, Math.max(displayedLayers, 1),
+        this.selectedSkinColors.towerStart, this.selectedSkinColors.towerEnd);
 
       spr.setVisible(true);
       spr.setPosition(PLAYER_SCREEN_X + wobble, layerY);
@@ -1115,7 +1175,8 @@ export class GameScene extends Phaser.Scene {
       const wobble = this.player.isHolding
         ? Math.sin(this.time.now * 0.015 + displayedLayers * 0.7) * 1.5
         : 0;
-      const color = towerBlockColor(displayedLayers, Math.max(displayedLayers + 1, 1));
+      const color = towerBlockColor(displayedLayers, Math.max(displayedLayers + 1, 1),
+        this.selectedSkinColors.towerStart, this.selectedSkinColors.towerEnd);
 
       spr.setVisible(true);
       spr.setPosition(PLAYER_SCREEN_X + wobble, layerY);
@@ -1162,7 +1223,8 @@ export class GameScene extends Phaser.Scene {
       const rightPostX = gx + GATE_VISUAL_WIDTH / 2 - GATE_POST_WIDTH;
 
       const canPass = this.player.towerHeight >= gate.requiredHeight;
-      const frameColor = canPass ? COLORS.DOOR_SAFE : COLORS.DOOR_DANGER;
+      const skinColors = this.selectedSkinColors;
+      const frameColor = canPass ? skinColors.gateSafe : skinColors.gateDanger;
 
       // Crossbar at top
       gfx.fillStyle(COLORS.DOOR_HEADER, 1);
@@ -1523,7 +1585,7 @@ export class GameScene extends Phaser.Scene {
       maxTower: this.player.maxTower,
       playerState: this.player.state,
       gateSpacing: gateSpacingPx,
-      slotWindow: getSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow')),
+      slotWindow: this.effectiveSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow')),
     };
 
     this.tutorialHints.update(ctx);

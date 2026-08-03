@@ -101,6 +101,23 @@ export class UpgradeScene extends Phaser.Scene {
     // Build upgrade cards
     this.buildCards();
 
+    // V3.4: Meta selection button (character/skin/map)
+    const metaBtn = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT - 72, '[角色/皮肤/地图]', {
+        fontSize: '18px',
+        fontFamily: "'Segoe UI', Arial, sans-serif",
+        color: '#ffd700',
+        fontStyle: 'bold',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(1)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', () => this.openMetaSelect())
+      .on('pointerover', () => metaBtn.setColor('#ffec8b'))
+      .on('pointerout', () => metaBtn.setColor('#ffd700'));
+
     // Back button at bottom
     this.backBtn = this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT - 40, '[开始游戏]', {
@@ -378,6 +395,14 @@ export class UpgradeScene extends Phaser.Scene {
   // ================================================================
   // Navigation
   // ================================================================
+
+  private openMetaSelect(): void {
+    this.progressSystem.save();
+    this.scene.start('MetaSelectScene', {
+      goldSystem: this.goldSystem,
+      progressSystem: this.progressSystem,
+    });
+  }
 
   private startGame(): void {
     this.scene.start('GameScene', {

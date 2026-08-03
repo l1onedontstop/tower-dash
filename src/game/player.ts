@@ -47,6 +47,9 @@ export class Player {
    *  the tower before the next gate. */
   private dashBurstRemaining: number = 0;
 
+  /** v3.4: base dash burst duration (seconds). Can be overridden by character skills. */
+  private _dashBurstDuration: number = DASH_BURST_DURATION;
+
   // ---- Public API ----
 
   /** Call every frame with delta in seconds. Grows tower if holding. */
@@ -108,6 +111,11 @@ export class Player {
   /** Set the current stack rate (from getStackRate). */
   setStackRate(value: number): void {
     this._stackRate = value;
+  }
+
+  /** v3.4: Set dash burst duration (character skill override). */
+  setDashBurstDuration(value: number): void {
+    this._dashBurstDuration = value;
   }
 
   /** Read current max tower cap. */
@@ -176,14 +184,14 @@ export class Player {
         this.isHolding = false;
         this.isDashing = true;
         this.targetSpeed = DASH_SPEED;
-        this.dashBurstRemaining = DASH_BURST_DURATION;
+        this.dashBurstRemaining = this._dashBurstDuration;
         break;
       case PlayerState.DASH_STACK:
         this.state = PlayerState.DASH;
         this.isHolding = false;
         this.isDashing = true;
         this.targetSpeed = DASH_SPEED;
-        this.dashBurstRemaining = DASH_BURST_DURATION;
+        this.dashBurstRemaining = this._dashBurstDuration;
         break;
       // SLIDE / DASH: not holding, no transition
     }
@@ -222,6 +230,8 @@ export class Player {
     this.dashStackBlocked = false;
     // v3.3: Reset dash burst
     this.dashBurstRemaining = 0;
+    // v3.4: Reset dash burst duration to default
+    this._dashBurstDuration = DASH_BURST_DURATION;
   }
 
   /** Get the current tower height as integer layers (floor) for visual display */

@@ -1,4 +1,10 @@
 import { GoldSystem } from '../gold/GoldSystem';
+import type { CharacterId, CharacterDef } from './characters';
+import { CHARACTER_DEFS } from './characters';
+import type { SkinId, SkinDef } from './skins';
+import { SKIN_DEFS } from './skins';
+import type { MapId, MapDef } from './maps';
+import { MAP_DEFS } from './maps';
 
 // ---- Storage ----
 
@@ -22,6 +28,14 @@ export interface PlayerProgress {
   tutorialCompleted: boolean;
   totalGamesPlayed: number;
   totalGoldEarned: number;
+  // ---- v3.4 meta-progression (GDD §6) ----
+  selectedCharacter: string;
+  unlockedCharacters: string[];
+  selectedSkin: string;
+  unlockedSkins: string[];
+  selectedMap: string;
+  unlockedMaps: string[];
+  totalScore: number;
 }
 
 // ---- Defaults ----
@@ -41,6 +55,14 @@ const DEFAULT_PROGRESS: PlayerProgress = {
   tutorialCompleted: false,
   totalGamesPlayed: 0,
   totalGoldEarned: 0,
+  // ---- v3.4 defaults (GDD §2/3/4 free tiers) ----
+  selectedCharacter: 'towerDasher',
+  unlockedCharacters: ['towerDasher'],
+  selectedSkin: 'classic',
+  unlockedSkins: ['classic'],
+  selectedMap: 'sunrise',
+  unlockedMaps: ['sunrise'],
+  totalScore: 0,
 };
 
 // ---- Upgrade effect functions (GDD 5.3) ----
@@ -144,6 +166,21 @@ export class ProgressSystem {
               parsed.totalGamesPlayed ?? DEFAULT_PROGRESS.totalGamesPlayed,
             totalGoldEarned:
               parsed.totalGoldEarned ?? DEFAULT_PROGRESS.totalGoldEarned,
+            // ---- v3.4 fields (backward-compat: default if missing in old saves) ----
+            selectedCharacter:
+              parsed.selectedCharacter ?? DEFAULT_PROGRESS.selectedCharacter,
+            unlockedCharacters:
+              parsed.unlockedCharacters ?? DEFAULT_PROGRESS.unlockedCharacters,
+            selectedSkin:
+              parsed.selectedSkin ?? DEFAULT_PROGRESS.selectedSkin,
+            unlockedSkins:
+              parsed.unlockedSkins ?? DEFAULT_PROGRESS.unlockedSkins,
+            selectedMap:
+              parsed.selectedMap ?? DEFAULT_PROGRESS.selectedMap,
+            unlockedMaps:
+              parsed.unlockedMaps ?? DEFAULT_PROGRESS.unlockedMaps,
+            totalScore:
+              parsed.totalScore ?? DEFAULT_PROGRESS.totalScore,
           };
         }
       }
@@ -213,6 +250,151 @@ export class ProgressSystem {
   incrementGamesPlayed(): void {
     this.progress.totalGamesPlayed++;
     this.save();
+  }
+
+  // ---------- v3.4 Characters (GDD §2) ----------
+
+  /**
+   * Attempt to unlock a character by spending gold.
+   *
+   * @returns true if the unlock succeeded, false if already owned or
+   *          insufficient gold.
+   */
+  unlockCharacter(id: CharacterId): boolean {
+    if (this.isUnlocked(id, this.progress.unlockedCharacters)) return false;
+    const def = CHARACTER_DEFS[id];
+    if (!def || def.cost === 0) {
+      // Free characters are always unlocked — no gold deduction.
+      this.progress.unlockedCharacters.push(id);
+      this.save();
+      return true;
+    }
+    const success = this.goldSystem.spendGold(def.cost);
+    if (success) {
+      this.progress.unlockedCharacters.push(id);
+      this.save();
+    }
+    return success;
+  }
+
+  /** Set the active character. Must already be unlocked. */
+  selectCharacter(id: CharacterId): void {
+    if (!this.isUnlocked(id, this.progress.unlockedCharacters)) return;
+    this.progress.selectedCharacter = id;
+    this.save();
+  }
+
+  /** Return the full definition of the currently selected character. */
+  getSelectedCharacter(): CharacterDef {
+    const id = this.progress.selectedCharacter as CharacterId;
+    return CHARACTER_DEFS[id] ?? CHARACTER_DEFS.towerDasher;
+  }
+
+  // ---------- v3.4 Skins (GDD §3) ----------
+
+  /**
+   * Attempt to unlock a skin by spending gold.
+   *
+   * @returns true if the unlock succeeded.
+   */
+  unlockSkin(id: SkinId): boolean {
+    if (this.isUnlocked(id, this.progress.unlockedSkins)) return false;
+    const def = SKIN_DEFS[id];
+    if (!def || def.cost === 0) {
+      this.progress.unlockedSkins.push(id);
+      this.save();
+      return true;
+    }
+    const success = this.goldSystem.spendGold(def.cost);
+    if (success) {
+      this.progress.unlockedSkins.push(id);
+      this.save();
+    }
+    return success;
+  }
+
+  /** Set the active skin. Must already be unlocked. */
+  selectSkin(id: SkinId): void {
+    if (!this.isUnlocked(id, this.progress.unlockedSkins)) return;
+    this.progress.selectedSkin = id;
+    this.save();
+  }
+
+  /** Return the full definition of the currently selected skin. */
+  getSelectedSkin(): SkinDef {
+    const id = this.progress.selectedSkin as SkinId;
+    return SKIN_DEFS[id] ?? SKIN_DEFS.classic;
+  }
+
+  // ---------- v3.4 Maps (GDD §4) ----------
+
+  /**
+   * Attempt to unlock a map.
+   *
+   * Maps have dual unlock conditions: pay gold OR reach a cumulative score
+   * threshold. This method checks both automatically.
+   *
+   * @returns true if the unlock succeeded.
+   */
+  unlockMap(id: MapId): boolean {
+    if (this.isUnlocked(id, this.progress.unlockedMaps)) return false;
+    const def = MAP_DEFS[id];
+    if (!def) return false;
+
+    // Free maps unlock immediately.
+    if (def.unlock.gold === 0 && def.unlock.score === 0) {
+      this.progress.unlockedMaps.push(id);
+      this.save();
+      return true;
+    }
+
+    // Dual condition: score threshold OR gold payment.
+    if (this.progress.totalScore >= def.unlock.score) {
+      this.progress.unlockedMaps.push(id);
+      this.save();
+      return true;
+    }
+
+    const success = this.goldSystem.spendGold(def.unlock.gold);
+    if (success) {
+      this.progress.unlockedMaps.push(id);
+      this.save();
+    }
+    return success;
+  }
+
+  /** Set the active map. Must already be unlocked. */
+  selectMap(id: MapId): void {
+    if (!this.isUnlocked(id, this.progress.unlockedMaps)) return;
+    this.progress.selectedMap = id;
+    this.save();
+  }
+
+  /** Return the full definition of the currently selected map. */
+  getSelectedMap(): MapDef {
+    const id = this.progress.selectedMap as MapId;
+    return MAP_DEFS[id] ?? MAP_DEFS.sunrise;
+  }
+
+  // ---------- v3.4 Score accumulator (GDD §4 map unlock) ----------
+
+  /** Add cumulative score (call after each run with the run total). */
+  addTotalScore(n: number): void {
+    if (n <= 0) return;
+    this.progress.totalScore += n;
+    this.save();
+  }
+
+  /** Return the lifetime cumulative score. */
+  getTotalScore(): number {
+    return this.progress.totalScore;
+  }
+
+  // ---------- Utility ----------
+
+  /** Check whether an id is present in an unlock list. */
+  isUnlocked(id: string, list: readonly string[]): boolean {
+    return list.includes(id);
   }
 
   // ---------- Snapshot ----------
