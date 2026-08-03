@@ -1,9 +1,10 @@
 // ============================================================
 // Tower Dash — Player state machine & tower management
 //
-// 【v3 Part B】Tower cap and stack rate are now dynamic.
-// GameScene calls setMaxTower() / setStackRate() each frame
-// with upgrade-aware values. Defaults match v2 for backward compat.
+// 【v3.2 Slot Mechanic】
+// - Auto-regen when tower=0 (3 layers/s → cap at 5)
+// - DASH_STACK auto-stop when tower exceeds gate+window
+// - Slot-aware addTower with truncation option
 // ============================================================
 import { PlayerState } from '../types';
 import {
@@ -13,6 +14,9 @@ import {
   MAX_TOWER as DEFAULT_MAX_TOWER,
   INITIAL_TOWER,
   SPEED_LERP_FACTOR,
+  TOWER_AUTO_REGEN_RATE,
+  TOWER_AUTO_REGEN_CAP,
+  DASH_STACK_STOP_MARGIN,
 } from './constants';
 
 export class Player {
@@ -29,6 +33,14 @@ export class Player {
   private _maxTower: number = DEFAULT_MAX_TOWER;
   private _stackRate: number = DEFAULT_STACK_RATE;
 
+  // ---- v3.2: Slot-aware state ----
+  /** Next gate's height (0 if no gate ahead). Used for DASH_STACK auto-stop. */
+  private _nextGateHeight: number = 0;
+  /** Current slot window. Used for DASH_STACK auto-stop. */
+  private _slotWindow: number = 3;
+  /** Whether DASH_STACK auto-stop is active (tower exceeded slot upper bound). */
+  dashStackBlocked: boolean = false;
+
   // ---- Public API ----
 
   /** Call every frame with delta in seconds. Grows tower if holding. */
@@ -36,9 +48,27 @@ export class Player {
     // Smooth speed transition (GDD 8.3: smooth, not instant)
     this.speed += (this.targetSpeed - this.speed) * Math.min(SPEED_LERP_FACTOR * dt, 1);
 
+    // ---- v3.2: DASH_STACK auto-stop check ----
+    this.dashStackBlocked = false;
+    if (this.state === PlayerState.DASH_STACK && this._nextGateHeight > 0) {
+      const slotUpperBound = this._nextGateHeight + this._slotWindow + DASH_STACK_STOP_MARGIN;
+      if (this.towerHeight >= slotUpperBound) {
+        this.dashStackBlocked = true;
+      }
+    }
+
     // Grow tower if holding (v3: uses dynamic stackRate + maxTower)
-    if (this.isHolding) {
+    // v3.2: DASH_STACK auto-stop prevents growth when tower exceeds slot upper bound
+    if (this.isHolding && !this.dashStackBlocked) {
       this.towerHeight = Math.min(this.towerHeight + this._stackRate * dt, this._maxTower);
+    }
+
+    // ---- v3.2: Auto-regen when tower=0 in SLIDE ----
+    if (!this.isHolding && this.towerHeight <= 0 && this.state === PlayerState.SLIDE) {
+      this.towerHeight = Math.min(
+        this.towerHeight + TOWER_AUTO_REGEN_RATE * dt,
+        TOWER_AUTO_REGEN_CAP,
+      );
     }
 
     // Auto-transition: if dashing with no tower, return to SLIDE
@@ -71,6 +101,35 @@ export class Player {
   /** Read current stack rate. */
   get stackRate(): number {
     return this._stackRate;
+  }
+
+  // ---- v3.2: Slot-aware methods ----
+
+  /**
+   * Set next gate info for DASH_STACK auto-stop.
+   * Call whenever the next gate changes or the slot window is recomputed.
+   */
+  setNextGateSlot(gateHeight: number, slotWindow: number): void {
+    this._nextGateHeight = gateHeight;
+    this._slotWindow = slotWindow;
+  }
+
+  /**
+   * Add tower layers with optional slot-aware truncation.
+   * When `respectSlot` is true and a next gate is set, the tower
+   * will be capped at gateHeight+slotWindow to prevent collectibles
+   * from causing crash_high.
+   *
+   * @param amount       Layers to add.
+   * @param respectSlot  If true, cap at slot upper bound.
+   */
+  addTower(amount: number, respectSlot: boolean = false): void {
+    let cap = this._maxTower;
+    if (respectSlot && this._nextGateHeight > 0) {
+      const slotCap = this._nextGateHeight + this._slotWindow;
+      cap = Math.min(cap, slotCap);
+    }
+    this.towerHeight = Math.min(this.towerHeight + amount, cap);
   }
 
   /** Handle pointer down — transition state machine */
@@ -116,11 +175,6 @@ export class Player {
     this.towerHeight = Math.max(0, this.towerHeight - amount);
   }
 
-  /** Add tower layers (collectible pickup). Capped at dynamic maxTower. */
-  addTower(amount: number): void {
-    this.towerHeight = Math.min(this.towerHeight + amount, this._maxTower);
-  }
-
   /** Reset combo counter */
   resetCombo(): void {
     this.combo = 0;
@@ -143,6 +197,10 @@ export class Player {
     // Reset to v2 defaults (integration layer will override after reset)
     this._maxTower = DEFAULT_MAX_TOWER;
     this._stackRate = DEFAULT_STACK_RATE;
+    // v3.2: Reset slot-aware state
+    this._nextGateHeight = 0;
+    this._slotWindow = 3;
+    this.dashStackBlocked = false;
   }
 
   /** Get the current tower height as integer layers (floor) for visual display */

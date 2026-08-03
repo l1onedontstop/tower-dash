@@ -29,6 +29,8 @@ export interface HintContext {
   maxTower: number;
   playerState: PlayerState;
   gateSpacing: number; // distance to next gate in screen px
+  /** v3.2: Current slot window width (layers). Tower passes when in [gateH, gateH+slotWindow]. */
+  slotWindow?: number;
 }
 
 // ── Tutorial step data (GDD §3.2) ───────────────────────────
@@ -124,40 +126,58 @@ export class TutorialHints {
     let hint: string | null = null;
     let color = HINT_COLOR_NORMAL;
 
-    // Priority-ordered checks (first match wins)
+    const slotWin = ctx.slotWindow ?? 3;
 
-    // 1. Tower at 0, sliding — "Hold to restack"
-    if (ctx.playerState === PlayerState.SLIDE && ctx.towerHeight <= 0) {
+    // Priority-ordered checks (first match wins)
+    // V3.2: Slot mechanic — 11 hints (from GDD §4.1)
+
+    // Priority 1 (fatal): Stacked too high — "堆过头了！！"
+    if (
+      ctx.nextGateHeight > 0 &&
+      ctx.towerHeight > ctx.nextGateHeight + slotWin
+    ) {
+      hint = '堆过头了！！';
+      color = HINT_COLOR_DANGER;
+    }
+    // Priority 2 (high-risk): Nearing slot upper bound — "别堆过头！松手！"
+    else if (
+      ctx.nextGateHeight > 0 &&
+      ctx.towerHeight > ctx.nextGateHeight + slotWin - 1
+    ) {
+      hint = '别堆过头！松手！';
+      color = HINT_COLOR_DANGER;
+    }
+    // Priority 3 (success): Tower in slot window — "松手！塔刚好！"
+    else if (
+      ctx.nextGateHeight > 0 &&
+      ctx.towerHeight >= ctx.nextGateHeight &&
+      ctx.towerHeight <= ctx.nextGateHeight + slotWin
+    ) {
+      hint = '松手！塔刚好！';
+      color = HINT_COLOR_SUCCESS;
+    }
+    // Priority 4 (warning): Near slot upper bound — "窗口危险！"
+    else if (
+      ctx.nextGateHeight > 0 &&
+      ctx.towerHeight >= ctx.nextGateHeight + slotWin - 2 &&
+      ctx.towerHeight <= ctx.nextGateHeight + slotWin
+    ) {
+      hint = '窗口危险！';
+      color = HINT_COLOR_WARNING;
+    }
+    // Priority 5 (progress): Still too low — "继续堆！还不够"
+    else if (ctx.nextGateHeight > 0 && ctx.towerHeight < ctx.nextGateHeight) {
+      hint = '继续堆！还不够';
+      color = HINT_COLOR_NORMAL;
+    }
+    // Priority 6 (info): Tower at 0 sliding — "按住重新堆叠"
+    else if (ctx.playerState === PlayerState.SLIDE && ctx.towerHeight <= 0) {
       hint = '按住重新堆叠';
       color = HINT_COLOR_WARNING;
     }
-    // 2. Gate spacing tight — "Stack fast!"
+    // Priority 7 (info): Gate spacing tight — "连门！快准备！"
     else if (ctx.gateSpacing > 0 && ctx.gateSpacing < 150) {
-      hint = '快速堆叠！';
-      color = HINT_COLOR_DANGER;
-    }
-    // 3. Tower near max — "Close to cap!"
-    else if (ctx.towerHeight >= ctx.maxTower - 3) {
-      hint = '接近上限！';
-      color = HINT_COLOR_WARNING;
-    }
-    // 4. Tower in sweet spot [gateH-1, gateH+2] — "Enough! Release!"
-    else if (
-      ctx.nextGateHeight > 0 &&
-      ctx.towerHeight >= ctx.nextGateHeight - 1 &&
-      ctx.towerHeight <= ctx.nextGateHeight + 2
-    ) {
-      hint = '够了！松手！';
-      color = HINT_COLOR_SUCCESS;
-    }
-    // 5. Tower far below gate — "Keep stacking..."
-    else if (ctx.nextGateHeight > 0 && ctx.towerHeight < ctx.nextGateHeight - 3) {
-      hint = '继续堆叠...';
-      color = HINT_COLOR_NORMAL;
-    }
-    // 6. Tower far above gate — "Too much! Release"
-    else if (ctx.nextGateHeight > 0 && ctx.towerHeight > ctx.nextGateHeight + 5) {
-      hint = '堆太多了！松手';
+      hint = '连门！快准备！';
       color = HINT_COLOR_WARNING;
     }
 
@@ -173,9 +193,6 @@ export class TutorialHints {
         this.showComboFlash(`连续完美 x${ctx.combo}！`);
       }
     }
-
-    // Update cooldown timer via dt approximation (called from GameScene with actual dt)
-    // The GameScene will call updateComboTimer(dt) separately
 
     // Apply hint
     if (hint !== this.currentHint || color !== this.hintColor) {
@@ -255,8 +272,8 @@ export class TutorialHints {
         break;
 
       case 2:
-        // Step 2: Collect + perfect
-        this.tutorialText.setText('收集方块补充塔\n松手冲刺，完美通过！');
+        // Step 2: Collect + perfect (v3.2: mention slot mechanic)
+        this.tutorialText.setText('收集方块补充塔\n塔要刚好，太高也会碎！');
         this.fadeInTutorial();
         break;
 

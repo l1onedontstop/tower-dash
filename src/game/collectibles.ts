@@ -12,6 +12,8 @@ import {
   COLLECTIBLE_LARGE_LAYERS,
   COLLECTIBLE_COMBO_LAYERS,
   COLLECTIBLE_LARGE_CUTOFF_DISTANCE,
+  EMERGENCY_COLLECTIBLE_LAYERS as EMERGENCY_LAYERS_CONST,
+  EMERGENCY_COOLDOWN_DISTANCE as EMERGENCY_COOLDOWN_CONST,
   GROUND_Y,
   PLAYER_HEIGHT,
   COLLECTIBLE_SIZE,
@@ -50,14 +52,14 @@ export class CollectibleManager {
     cooldownElapsed: true,
   };
 
-  /** Distance the player must travel between emergency collectible spawns (GDD §4.6). */
-  static readonly EMERGENCY_COOLDOWN_DISTANCE = 30;
+  /** Distance the player must travel between emergency collectible spawns (v3.2: 40u). */
+  static readonly EMERGENCY_COOLDOWN_DISTANCE = EMERGENCY_COOLDOWN_CONST;
 
-  /** Layers granted by an emergency collectible (GDD §4.6: between small +2 and large +5). */
-  static readonly EMERGENCY_LAYERS = 3;
+  /** Layers granted by an emergency collectible (v3.2: buffed to 5 for slot mechanic). */
+  static readonly EMERGENCY_LAYERS = EMERGENCY_LAYERS_CONST;
 
-  /** Time window in seconds after tower hits 0 for emergency collectible to appear. */
-  static readonly EMERGENCY_WINDOW_SEC = 2;
+  /** Time window in seconds after tower hits 0 for emergency collectible to appear (v3.2: 1.5s). */
+  static readonly EMERGENCY_WINDOW_SEC = 1.5;
 
   /** Reset for new game */
   reset(): void {

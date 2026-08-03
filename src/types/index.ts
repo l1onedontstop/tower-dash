@@ -153,9 +153,21 @@ export interface CollectibleData {
 /** Outcome of a gate passage check */
 export type GateResultType = 'pass' | 'perfect' | 'smash';
 
+/** v3.2 Slot mechanic: detailed gate passage result */
+export type SlotResultType = 'pass' | 'perfect' | 'crash_low' | 'crash_high';
+
 export interface GateResult {
   type: GateResultType;
   gateHeight: number;
+  towerBefore: number;
+  towerAfter: number;
+}
+
+/** v3.2 Slot mechanic: detailed gate passage result with slot window info */
+export interface SlotResult {
+  type: SlotResultType;
+  gateHeight: number;
+  slotWindow: number;
   towerBefore: number;
   towerAfter: number;
 }

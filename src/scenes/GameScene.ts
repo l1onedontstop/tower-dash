@@ -34,8 +34,8 @@ import {
   SFX,
   BGM_GAMEPLAY,
   getMaxTower,
-  getPerfectWindow,
   getStackRate,
+  getSlotWindow,
   getCollectibleBoost,
 } from '../game/constants';
 import { COLORS, towerBlockColor } from '../visuals/Theme';
@@ -51,6 +51,7 @@ import {
 } from '../visuals/TextureFactory';
 import * as Juice from '../visuals/Juice';
 import { Hud } from '../ui/Hud';
+import { SlotIndicator } from '../ui/SlotIndicator';
 import { TutorialHints, HintContext } from '../ui/TutorialHints';
 import { GameOverPanel, ScoreBreakdown } from '../ui/GameOverPanel';
 import { GoldSystem } from '../systems/gold/GoldSystem';
@@ -102,6 +103,9 @@ export class GameScene extends Phaser.Scene {
   private slowMoRestore: (() => void) | null = null;
   private lastStackSfxTime: number = 0;
 
+  // ---- V3.2: Near-miss tracker (throttle "差一点!" to once per 1.5s) ----
+  private lastNearMissTime: number = 0;
+
   // ---- HUD ----
   private hud!: Hud;
 
@@ -113,6 +117,8 @@ export class GameScene extends Phaser.Scene {
   // ---- V3 Economy systems ----
   private goldSystem!: GoldSystem;
   private progressSystem!: ProgressSystem;
+  // ---- V3.2 Slot window indicator ----
+  private slotIndicator!: SlotIndicator;
   private lastGoldEarned: number = 0;
 
   // ---- V3-A: Track remaining tower after each gate pass for rPrev constraint ----
@@ -286,6 +292,9 @@ export class GameScene extends Phaser.Scene {
 
     // ---- HUD ----
     this.hud = Hud.attach(this);
+
+    // ---- V3.2 Slot window indicator (shows the next gate's safe window) ----
+    this.slotIndicator = SlotIndicator.attach(this);
 
     // ---- Tutorial hints (GDD §3.4) ----
     this.tutorialHints = new TutorialHints(this);
@@ -486,7 +495,7 @@ export class GameScene extends Phaser.Scene {
 
     const dt = deltaMs / 1000;
 
-    // ---- V3-A: Apply upgrade-aware math each frame ----
+    // ---- V3.2: Apply upgrade-aware math each frame ----
     const stackLv = this.progressSystem.getUpgradeLevel('stackSpeed');
     const towerBonusLv = this.progressSystem.getUpgradeLevel('maxTowerBonus');
     const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
@@ -495,6 +504,28 @@ export class GameScene extends Phaser.Scene {
     const stackRate = getStackRate(stackLv);
     this.player.setMaxTower(maxTower);
     this.player.setStackRate(stackRate);
+
+    // V3.2: Update slot-aware DASH_STACK auto-stop info
+    let nextGateH = 0;
+    for (const gate of this.gateManager.gates) {
+      if (!gate.passed) { nextGateH = gate.requiredHeight; break; }
+    }
+    const slotWin = getSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow'));
+    this.player.setNextGateSlot(nextGateH, slotWin);
+    this.slotIndicator.update(nextGateH, slotWin, this.player.towerHeight);
+
+    // ---- V3.2: Near-miss "差一点!" when tower is just below the safe window ----
+    if (
+      nextGateH > 0 &&
+      this.player.towerHeight >= nextGateH - 2 &&
+      this.player.towerHeight < nextGateH
+    ) {
+      const now = this.time.now;
+      if (now - this.lastNearMissTime > 1500) {
+        this.lastNearMissTime = now;
+        this.showFloatingText('差一点!', PLAYER_SCREEN_X, GROUND_Y - 50, '#ffaa44');
+      }
+    }
 
     // 1. Update player state machine (uses dynamic maxTower/stackRate set above)
     this.player.update(dt);
@@ -590,9 +621,9 @@ export class GameScene extends Phaser.Scene {
     const collectibleBoost = getCollectibleBoost(boostLv);
 
     while (this.nextGateSpawnDist <= maxGenDist) {
-      // ---- V3: Compute per-gate constraints (values depend on distance) ----
+      // ---- V3.2: Compute per-gate constraints with slot window ----
       const maxTower = getMaxTower(this.nextGateSpawnDist, towerBonusLv);
-      const perfectWindow = getPerfectWindow(perfWinLv);
+      const slotWindow = getSlotWindow(perfWinLv);
       const stackRate = getStackRate(stackLv);
 
       const spacing = GateManager.getSpacingForDistance(this.nextGateSpawnDist);
@@ -603,7 +634,7 @@ export class GameScene extends Phaser.Scene {
       const constraints: GateHeightConstraints = {
         spacing,
         maxTower,
-        perfectWindow,
+        slotWindow,
         stackRate,
         rPrev,
       };
@@ -657,9 +688,9 @@ export class GameScene extends Phaser.Scene {
   // ================================================================
 
   private checkGatePassage(playerRightEdge: number): void {
-    // V3: Dynamic perfect window
+    // V3.2: Dynamic slot window
     const perfWinLv = this.progressSystem.getUpgradeLevel('perfectWindow');
-    const dynamicPerfectWindow = getPerfectWindow(perfWinLv);
+    const slotWindow = getSlotWindow(perfWinLv);
 
     for (const gate of this.gateManager.gates) {
       if (gate.passed) continue;
@@ -669,15 +700,35 @@ export class GameScene extends Phaser.Scene {
 
       const tower = this.player.towerHeight;
       const required = gate.requiredHeight;
+      const slotUpper = required + slotWindow;
+
+      // ---- V3.2 SLOT MECHANIC: ternary determination ----
 
       if (tower < required) {
-        // ---- FAILURE: tower too short ----
+        // ---- CRASH_LOW: tower too short (hit bottom of gate) ----
         this.audioSystem.playSfx(SFX.GATE_SMASH);
-        this.triggerGameOver();
+        this.showFloatingText('不够高！', PLAYER_SCREEN_X, GROUND_Y - 60, '#88aaff');
+        this.triggerGameOver('crash_low');
         return;
       }
 
-      const isPerfect = required <= tower && tower <= required + dynamicPerfectWindow;
+      if (tower > slotUpper) {
+        // ---- CRASH_HIGH: tower too tall (hit top of gate) ----
+        this.audioSystem.playSfx(SFX.GATE_SMASH);
+        Juice.particleBurst(
+          this,
+          gate.worldX,
+          GROUND_Y - slotUpper * TOWER_LAYER_HEIGHT,
+          COLORS.DANGER_RED,
+          25,
+        );
+        this.triggerGameOver('crash_high');
+        return;
+      }
+
+      // ---- PASS: tower is in [required, required+slotWindow] ----
+      const isPerfect = tower >= required && tower <= required + 1; // 2-layer perfect sub-window
+
       this.player.consumeTower(required);
       // V3-A: Record remaining tower after pass for next gate's rPrev constraint
       this.lastRemainingAfterPass = this.player.towerHeight;
@@ -730,6 +781,11 @@ export class GameScene extends Phaser.Scene {
         this.player.resetCombo();
         this.scoreSystem.addScore(SCORE_GATE_NORMAL);
 
+        // ---- v3.2: "差一点!" hint if just missed perfect (tower=required+2) ----
+        if (tower <= required + 2 && tower > required + 1) {
+          this.showFloatingText('差一点完美!', PLAYER_SCREEN_X, GROUND_Y - 50, '#ffaa44');
+        }
+
         // Juice: light screen shake on normal pass too
         Juice.screenShake(this, 2, 60);
 
@@ -755,11 +811,11 @@ export class GameScene extends Phaser.Scene {
 
     const picked = this.collectibleManager.checkCollection(playerCX, playerCY, halfW, halfH);
     if (picked) {
-      // V3: Use getCollectedLayers which respects pre-computed layer values
+      // V3.2: Use slot-aware addTower (respectSlot=true) to avoid pushing tower past slot upper bound
       const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
       const boost = getCollectibleBoost(boostLv);
       const layers = CollectibleManager.getCollectedLayers(picked, boost);
-      this.player.addTower(layers);
+      this.player.addTower(layers, true); // respectSlot: prevent collectible from causing crash_high
 
       // Track for breakdown
       this.statsCollectiblesCollected++;
@@ -796,9 +852,26 @@ export class GameScene extends Phaser.Scene {
   // GAME OVER / RESTART
   // ================================================================
 
-  private triggerGameOver(): void {
+  private triggerGameOver(reason: 'crash_low' | 'crash_high' = 'crash_low'): void {
     this.gameOver = true;
     this.restartAllowed = false; // Prevent accidental restart during slowMo
+    this.slotIndicator?.hide();
+
+    // ---- V3.2: Different crash message per reason (GDD §4.1 failure attribution) ----
+    let crashMsg: string;
+    let crashColor: string;
+    if (reason === 'crash_high') {
+      crashMsg = '堆过头了！撞上门顶';
+      crashColor = '#ff4444';
+      // Extra particle burst ABOVE the player for crash_high visual distinction
+      Juice.particleBurst(this, PLAYER_SCREEN_X, GROUND_Y - PLAYER_HEIGHT - 60, COLORS.DANGER_RED, 15);
+    } else {
+      crashMsg = '不够高！堆得太少了';
+      crashColor = '#ff8844';
+    }
+
+    // Show crash reason as prominent floating text
+    this.showFloatingText(crashMsg, PLAYER_SCREEN_X, GROUND_Y - 100, crashColor);
 
     // Juice: particle burst at player position (crash effect)
     Juice.particleBurst(this, PLAYER_SCREEN_X, GROUND_Y - PLAYER_HEIGHT, COLORS.DANGER_RED, 25);
@@ -859,6 +932,7 @@ export class GameScene extends Phaser.Scene {
       this.slowMoRestore();
       this.slowMoRestore = null;
     }
+    this.slotIndicator?.show();
     // Force timeScale back to normal
     this.time.timeScale = 1;
 
@@ -882,6 +956,7 @@ export class GameScene extends Phaser.Scene {
     this.gatesPassed = 0;
     this.lastDistanceScoreInt = 0;
     this.lastTowerInt = 0;
+    this.lastNearMissTime = 0;
     this.scoreSystem.reset();
 
     // V3: Re-apply starting tower from upgrade level
@@ -1436,6 +1511,7 @@ export class GameScene extends Phaser.Scene {
       maxTower: this.player.maxTower,
       playerState: this.player.state,
       gateSpacing: gateSpacingPx,
+      slotWindow: getSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow')),
     };
 
     this.tutorialHints.update(ctx);

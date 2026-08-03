@@ -1,6 +1,6 @@
 // ============================================================
-// Tower Dash — Game Constants (GDD v3 Part B)
-// All numeric values sourced from docs/GDD-v3.md section 4.
+// Tower Dash — Game Constants (GDD v3.2 Slot Mechanic)
+// All numeric values sourced from docs/GDD-v3.2-slot.md.
 // ============================================================
 
 // ---- Core speeds (GDD 4.1) ----
@@ -19,6 +19,90 @@ export const INITIAL_TOWER = 1; // starting layers
 // gateHeight <= towerHeight <= gateHeight + PERFECT_WINDOW → perfect
 /** @deprecated Use getPerfectWindow(upgradeLevel) for v3 upgrade-aware window. */
 export const PERFECT_WINDOW = 2;
+
+// ============================================================
+// v3.2 Slot Mechanic — GDD §1
+//
+// Core change: tower must be in [gateHeight, gateHeight+slotWindow] to pass.
+// tower < gateHeight → crash_low (not tall enough)
+// tower > gateHeight+slotWindow → crash_high (too tall, hits top of gate)
+// ============================================================
+
+/** Base slot window width (layers). Tower passes when tower ∈ [gateH, gateH+window]. */
+export const BASE_SLOT_WINDOW = 3;
+
+/** Slot window grows by 0.2 layers per upgrade level (floor'd). */
+export const SLOT_WINDOW_PER_LEVEL = 0.2;
+
+/**
+ * Compute the slot window width for a given upgrade level.
+ * Formula (GDD §1.3):
+ *   SLOT_WINDOW(level) = 3 + floor((level − 1) × 0.2)
+ *
+ * Level 1: 3 layers (0.36s), Level 10: 4, Level 25: 7 (0.84s).
+ */
+export function getSlotWindow(upgradeLevel: number = 1): number {
+  return BASE_SLOT_WINDOW + Math.floor((upgradeLevel - 1) * SLOT_WINDOW_PER_LEVEL);
+}
+
+/**
+ * Clamp tower height to the slot window upper bound (GDD v3.2 §2.1).
+ *
+ * When a collectible is picked up near a gate, the added layers could push
+ * the tower past gateHeight+slotWindow — causing an instant crash_high.
+ * Call this function to truncate the tower to the safe ceiling instead.
+ *
+ * Usage in GameScene (collectible pickup):
+ *   player.towerHeight = clampToWindow(player.towerHeight, nextGateHeight, upgradeLevel);
+ *
+ * @param towerHeight  Current tower height in layers (float OK).
+ * @param gateHeight   The next gate's required height in layers.
+ * @param upgradeLevel Upgrade level for slot window width (1-based, default 1).
+ * @returns Tower height clamped to [0, gateHeight + slotWindow].
+ */
+export function clampToWindow(
+  towerHeight: number,
+  gateHeight: number,
+  upgradeLevel: number = 1,
+): number {
+  const maxAllowed = gateHeight + getSlotWindow(upgradeLevel);
+  return Math.min(Math.max(0, towerHeight), maxAllowed);
+}
+
+// ---- Tower auto-regen when at 0 (GDD §2.2) ----
+
+/** Auto-regen rate when tower = 0 (layers/s). Kicks in at SLIDE state. */
+export const TOWER_AUTO_REGEN_RATE = 3;
+
+/** Auto-regen stops when tower reaches this cap. */
+export const TOWER_AUTO_REGEN_CAP = 5;
+
+// ---- Emergency collectible (GDD §2.2) ----
+
+/** Layers granted by emergency collectible (was 3 in v3, buffed for slot mechanic). */
+export const EMERGENCY_COLLECTIBLE_LAYERS = 5;
+
+/** Distance between emergency collectible spawns (was 30u in v3, widened for slot). */
+export const EMERGENCY_COOLDOWN_DISTANCE = 40;
+
+// ---- DASH_STACK safety valve (GDD §2.3) ----
+
+/**
+ * When tower exceeds gateHeight + slotWindow + this margin, DASH_STACK
+ * auto-stops stacking to prevent accidental crash_high.
+ */
+export const DASH_STACK_STOP_MARGIN = 0;
+
+// ---- Breathe gate rules (GDD §3.2) ----
+
+/** If previous gate height >= this threshold and spacing is tight, insert a breath gate. */
+export const BREATHER_HEIGHT_THRESHOLD = 18;
+
+/** Max spacing (units) to trigger breath gate after a high gate. */
+export const BREATHER_SPACING_THRESHOLD = 12;
+
+/** Breath gate height = prevGateHeight - this offset. */
+export const BREATHER_GATE_DECAY = 3;
 
 // ============================================================
 // v3 Part B — Infinite Score Math Layer (GDD §4.2–4.6)
@@ -53,16 +137,19 @@ export function getMaxTower(distance: number, upgradeLevel: number = 1): number 
 /**
  * Perfect-pass tolerance window.
  *
- * Formula (GDD §5.3 upgrade #3):
- *   PERFECT_WINDOW(upgradeLevel) = 2 + floor((upgradeLevel − 1) × 0.2)
+ * v3.2: FIXED at 2 layers (0.24s). The slot window grows with upgrades,
+ * but the perfect sub-window stays constant to maintain combo pursuit.
+ * A pass is "perfect" when tower ∈ [gateHeight, gateHeight + 1]
+ * (i.e., exactly gateHeight or gateHeight+1).
  *
- * A pass is "perfect" when tower ∈ [gateHeight, gateHeight + perfectWindow].
+ * Formula (GDD v3.2 §2.4):
+ *   PERFECT_WINDOW = 2 (constant, not upgrade-dependent)
  *
- * @param upgradeLevel  Upgrade level for "Perfect Window" (1–25, default 1).
- * @returns Integer window size.
+ * @param upgradeLevel  Ignored in v3.2; kept for backward compatibility.
+ * @returns Always 2.
  */
-export function getPerfectWindow(upgradeLevel: number = 1): number {
-  return 2 + Math.floor((upgradeLevel - 1) * 0.2);
+export function getPerfectWindow(_upgradeLevel: number = 1): number {
+  return 2;
 }
 
 // ---- GDD §5.3 upgrade #1: Stack rate grows with upgrade level ----
@@ -98,29 +185,35 @@ export function getCollectibleBoost(upgradeLevel: number = 1): number {
 // ---- GDD §4.5: Gate-height cap helper ----
 
 /**
- * Compute the dynamic gate-height cap that guarantees "perfect play = infinite score".
+ * Compute the dynamic gate-height cap that guarantees "perfect play = infinite score"
+ * under the slot mechanic (GDD §3.3).
  *
- * Formula (GDD §4.5):
- *   cap = min(maxTower − perfectWindow − 1,
- *             R_prev + stackRate × (spacing / DASH_SPEED) − 1)
+ * v3.2 Formula:
+ *   cap = min(maxTower − 1,
+ *             R_prev + stackRate × (spacing / SLIDE_SPEED) × 0.8 + COLLECTIBLE_EXPECTED)
  *   result = max(MIN_GATE_HEIGHT, cap)
  *
+ * In the slot mechanic, the key guarantee is that there exists some tower
+ * ∈ [G, G+slotWindow] that is reachable within the spacing window.
+ *
  * @param maxTower      Current MAX_TOWER(distance, upgradeLevel).
- * @param perfectWindow Current PERFECT_WINDOW(upgradeLevel).
+ * @param slotWindow    Current slot window (getSlotWindow).
  * @param stackRate     Current STACK_RATE(upgradeLevel).
- * @param spacing       Gate spacing in units (from GateManager.getSpacingForDistance).
- * @param rPrev         Remaining tower after previous gate pass (0 if unknown).
+ * @param spacing       Gate spacing in units.
+ * @param rPrev         Remaining tower after previous gate pass.
  * @returns Maximum allowed gate height for this position.
  */
 export function computeGateHeightCap(
   maxTower: number,
-  perfectWindow: number,
+  _slotWindow: number,
   stackRate: number,
   spacing: number,
   rPrev: number,
 ): number {
-  const hardCap = maxTower - perfectWindow - 1;
-  const reachableCap = rPrev + stackRate * (spacing / DASH_SPEED) - 1;
+  // Hard cap: must leave room for at least the slot window
+  const hardCap = maxTower - 1;
+  // Reachability: in SLIDE speed, with 80% of stack window used, + expected collectible
+  const reachableCap = rPrev + stackRate * (spacing / SLIDE_SPEED) * 0.8 + 2; // +2 for expected collectible
   const cap = Math.min(hardCap, reachableCap);
   return Math.max(MIN_GATE_HEIGHT, Math.floor(cap));
 }

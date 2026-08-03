@@ -18,7 +18,13 @@
 // ============================================================
 
 import { SEGMENT_RHYTHMS, getSegmentIndexForDistance } from './levelConfig';
-import { computeGateHeightCap, MIN_GATE_HEIGHT } from './constants';
+import {
+  computeGateHeightCap,
+  MIN_GATE_HEIGHT,
+  BREATHER_HEIGHT_THRESHOLD,
+  BREATHER_SPACING_THRESHOLD,
+  BREATHER_GATE_DECAY,
+} from './constants';
 
 /** Explicit heights for the first 3 gates (GDD §5.2: "我懂了" 教学感) */
 const EXPLICIT_FIRST_GATES = [3, 4, 5];
@@ -32,8 +38,8 @@ export interface GateHeightConstraints {
   spacing: number;
   /** Current max tower cap: getMaxTower(distance, upgradeLevel). */
   maxTower: number;
-  /** Current perfect window: getPerfectWindow(upgradeLevel). */
-  perfectWindow: number;
+  /** Current slot window: getSlotWindow(upgradeLevel). */
+  slotWindow: number;
   /** Current stack rate: getStackRate(upgradeLevel). */
   stackRate: number;
   /** Remaining tower after the previous gate was passed (0 if first gate or unknown). */
@@ -148,27 +154,44 @@ export class GateRhythm {
   // ---- v3: Clamp height to guarantee fair-failure ----
 
   /**
-   * Apply the dynamic gate-height cap (GDD §4.5).
+   * Apply the dynamic gate-height cap (GDD §4.5 + v3.2 §3.2-3.3).
    *
-   * When constraints are provided, the raw height is clamped so that
-   * a perfectly-playing human can always pass. Returns the raw height
-   * unchanged when constraints are absent (v2 backward-compatible).
+   * Constraints applied (in order):
+   *   1. computeGateHeightCap — hard cap + slide reachability (v3.2 §3.3)
+   *   2. Breather gate rule — consecutive high gates with tight spacing (v3.2 §3.2)
+   *
+   * Returns the raw height unchanged when constraints are absent (v2 backward-compatible).
    */
   private applyConstraint(rawHeight: number, constraints?: GateHeightConstraints): number {
     if (!constraints) return rawHeight;
 
+    // ---- Constraint 1: Slot-aware cap (hard + slide reachability) ----
     const cap = computeGateHeightCap(
       constraints.maxTower,
-      constraints.perfectWindow,
+      constraints.slotWindow,
       constraints.stackRate,
       constraints.spacing,
       constraints.rPrev,
     );
 
-    // Clamp: never below MIN_GATE_HEIGHT (computeGateHeightCap already guarantees this)
-    // but also never exceed the raw height (we only cap DOWN, never raise UP)
-    const clamped = Math.min(rawHeight, cap);
-    return Math.max(MIN_GATE_HEIGHT, clamped);
+    let clamped = Math.min(rawHeight, cap);
+
+    // ---- Constraint 2: Breather gate rule (GDD v3.2 §3.2) ----
+    // If the previous gate was very tall AND the spacing to this gate is tight,
+    // force this gate lower to give the player breathing room.
+    if (
+      this.lastGateHeight >= BREATHER_HEIGHT_THRESHOLD &&
+      constraints.spacing <= BREATHER_SPACING_THRESHOLD
+    ) {
+      // Cap = min(prevGateHeight - 3, 15)
+      const breatherCap = Math.min(
+        this.lastGateHeight - BREATHER_GATE_DECAY,
+        15,
+      );
+      clamped = Math.min(clamped, breatherCap);
+    }
+
+    return Math.max(MIN_GATE_HEIGHT, Math.floor(clamped));
   }
 
   private commitGate(height: number): void {

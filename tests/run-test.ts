@@ -62,10 +62,11 @@ async function main() {
   const s0 = await readState(page);
   console.log(`[QA] Start — score:${s0?.score} tower:${Math.floor(s0?.tower ?? 0)}`);
 
-  // Play through 4 hold-release cycles (should pass 3-5 gates, pick up collectibles)
+  // V3.2 Slot mechanic: shorter holds to stay within slot window [gateH, gateH+3]
+  // First gate = 3, window = 3 → need tower in [3,6], start=1 → hold ~0.4s
   for (let i = 0; i < 4; i++) {
     await page.mouse.down();
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(350);  // ~2.9 layers at 8.33/s → tower ≈ 1+2.9=3.9 in [3,6] ✓
     await page.mouse.up();
     await page.waitForTimeout(1000);
   }

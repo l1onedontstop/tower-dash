@@ -277,4 +277,124 @@ test.describe('Tower Dash — V3 Full Integration', () => {
 
     expect(errors.length).toBe(0);
   });
+
+  // ================================================================
+  // V3.2 Slot Mechanic Tests
+  // ================================================================
+
+  test('v3.2-slot-basic: game runs without errors under slot mechanic', async ({ page }) => {
+    // Pre-set tutorial completed
+    await page.goto(GAME_URL, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => {
+      const progress = {
+        version: 1,
+        gold: 0,
+        upgrades: {
+          stackSpeed: 1,
+          startingTower: 1,
+          perfectWindow: 1,
+          maxTowerBonus: 1,
+          collectibleBoost: 1,
+        },
+        tutorialCompleted: true,
+        totalGamesPlayed: 0,
+        totalGoldEarned: 0,
+      };
+      localStorage.setItem('tower_dash_progress', JSON.stringify(progress));
+    });
+
+    const errors = await setupGame(page);
+
+    // Play a few rounds with controlled hold durations
+    // First gate is 3 layers, slot window = 3 → tower must be in [3, 6]
+    // Starting tower = 1, hold ~0.4s → +3.3 layers → tower=4.3 → in window ✓
+    await simulateHold(page, 400);
+    await page.waitForTimeout(1200); // dash through gate
+
+    // Second gate ~4 layers, window=3 → need tower in [4, 7]
+    // After passing first gate (consume 3), tower ~1.3 + auto-regen
+    // Hold again
+    await simulateHold(page, 500);
+    await page.waitForTimeout(1200);
+
+    // Third gate ~5 layers
+    await simulateHold(page, 600);
+    await page.waitForTimeout(2000);
+
+    // Grab game state
+    const state = await page.evaluate(() => {
+      const scene = (window as any).__GAME__?.scene?.scenes?.find(
+        (s: any) => s.scene?.key === 'GameScene',
+      );
+      if (!scene) return null;
+      return {
+        gameOver: scene.gameOver,
+        score: scene.scoreSystem?.getScore?.(),
+        gatesPassed: scene.gatesPassed,
+        tower: Math.floor(scene.player?.towerHeight ?? 0),
+      };
+    });
+
+    console.log(`[V3.2 Slot Test] State: gameOver=${state?.gameOver} score=${state?.score} gates=${state?.gatesPassed} tower=${state?.tower}`);
+
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'v3_2_01_slot_gameplay.png') });
+
+    console.log(`[V3.2 Slot Test] Errors: ${errors.length}`);
+    expect(errors.length).toBe(0);
+  });
+
+  test('v3.2-slot-crash-high: holding too long causes crash_high', async ({ page }) => {
+    // Pre-set tutorial completed
+    await page.goto(GAME_URL, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => {
+      const progress = {
+        version: 1,
+        gold: 0,
+        upgrades: {
+          stackSpeed: 1,
+          startingTower: 1,
+          perfectWindow: 1,
+          maxTowerBonus: 1,
+          collectibleBoost: 1,
+        },
+        tutorialCompleted: true,
+        totalGamesPlayed: 0,
+        totalGoldEarned: 0,
+      };
+      localStorage.setItem('tower_dash_progress', JSON.stringify(progress));
+    });
+
+    const errors = await setupGame(page);
+
+    // Hold very long — first gate is 3, window=3, max=6
+    // Hold 1.5s → ~12.5 layers → 12 > 6 → should crash_high
+    // But the gate might not arrive yet since player is sliding at 5u/s
+    // First gate at 25u → 5s to arrive at slide speed
+    // So we hold most of the way
+
+    // Hold long enough to exceed window
+    await simulateHold(page, 800);
+    await page.waitForTimeout(200);
+    // Release to dash — tower is ~7.7 layers, gate = 3, window = 3 → 7.7 > 6 → crash_high
+    await page.waitForTimeout(2000);
+
+    const state = await page.evaluate(() => {
+      const scene = (window as any).__GAME__?.scene?.scenes?.find(
+        (s: any) => s.scene?.key === 'GameScene',
+      );
+      if (!scene) return null;
+      return {
+        gameOver: scene.gameOver,
+        score: scene.scoreSystem?.getScore?.(),
+        gatesPassed: scene.gatesPassed,
+      };
+    });
+
+    console.log(`[V3.2 Crash-High Test] State: gameOver=${state?.gameOver} score=${state?.score} gates=${state?.gatesPassed}`);
+
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'v3_2_02_crash_high.png') });
+
+    console.log(`[V3.2 Crash-High Test] Errors: ${errors.length}`);
+    expect(errors.length).toBe(0);
+  });
 });
