@@ -1,0 +1,1185 @@
+import Phaser from 'phaser';
+import { InputSystem } from '../systems/input/InputSystem';
+import { ScoreSystem } from '../systems/score/ScoreSystem';
+import { AudioSystem } from '../systems/audio/AudioSystem';
+import { PhysicsSystem } from '../systems/physics/PhysicsSystem';
+import { GAME_WIDTH, GAME_HEIGHT, GameEvents } from '../types';
+import { Player } from '../game/player';
+import { GateManager } from '../game/gates';
+import { GateRhythm } from '../game/gateRhythm';
+import { CollectibleManager } from '../game/collectibles';
+import {
+  MAX_TOWER,
+  PIXELS_PER_UNIT,
+  PLAYER_SCREEN_X,
+  PLAYER_WIDTH,
+  PLAYER_HEIGHT,
+  ROAD_Y,
+  GROUND_Y,
+  TOWER_LAYER_HEIGHT,
+  TOWER_LAYER_WIDTH,
+  GATE_VISUAL_WIDTH,
+  GATE_POST_WIDTH,
+  COLLECTIBLE_SIZE,
+  SPAWN_LOOK_AHEAD,
+  CLEANUP_LEFT_MARGIN,
+  SCORE_GATE_NORMAL,
+  SCORE_GATE_PERFECT,
+  SCORE_COLLECTIBLE_SMALL,
+  SCORE_COLLECTIBLE_LARGE,
+  SCORE_COLLECTIBLE_COMBO,
+  SCORE_DISTANCE_PER_UNIT,
+  SCORE_REMAINING_TOWER_MULT,
+  SCORE_COMBO_MULT,
+  FIRST_GATE_DISTANCE,
+  SFX,
+  BGM_GAMEPLAY,
+} from '../game/constants';
+import { COLORS, towerBlockColor } from '../visuals/Theme';
+import {
+  createTowerBlock,
+  createPlayerTexture,
+  createRoadTile,
+  createParticleDot,
+  createParticleShard,
+  createCollectibleSmall,
+  createCollectibleLarge,
+  createCollectibleCombo,
+} from '../visuals/TextureFactory';
+import * as Juice from '../visuals/Juice';
+import { Hud } from '../ui/Hud';
+import type { CollectibleData } from '../types';
+
+/**
+ * GameScene — Tower Dash main gameplay scene.
+ *
+ * Phase 4 integration: TextureFactory textures + Juice effects + HUD + audio.
+ */
+export class GameScene extends Phaser.Scene {
+  // ---- Systems ----
+  inputSystem!: InputSystem;
+  scoreSystem!: ScoreSystem;
+  audioSystem!: AudioSystem;
+  physicsSystem!: PhysicsSystem;
+
+  // ---- Core gameplay state ----
+  private player!: Player;
+  private gateManager!: GateManager;
+  private gateRhythm!: GateRhythm;
+  private collectibleManager!: CollectibleManager;
+  private distance: number = 0;
+  private nextGateSpawnDist: number = 0;
+  private gameOver: boolean = false;
+  private restartAllowed: boolean = false;
+  private gameStarted: boolean = false;
+  private gatesPassed: number = 0;
+  private lastDistanceScoreInt: number = 0;
+
+  // ---- Parallax background ----
+  private mountainFarGfx!: Phaser.GameObjects.Graphics;
+  private mountainNearGfx!: Phaser.GameObjects.Graphics;
+  private cloudGfx!: Phaser.GameObjects.Graphics;
+
+  // ---- Texture-based visuals ----
+  private roadTile!: Phaser.GameObjects.TileSprite;
+  private playerSprite!: Phaser.GameObjects.Sprite;
+  private towerSprites: Phaser.GameObjects.Sprite[] = [];
+  private gateGfx!: Phaser.GameObjects.Graphics;
+  private gateNumberTexts: Phaser.GameObjects.Text[] = [];
+  private collectibleSprites: Map<string, Phaser.GameObjects.Sprite> = new Map();
+
+  // ---- Juice ----
+  private dashTrailHandle: { update: () => void; stop: () => void } | null = null;
+  private lastTowerInt: number = 0;
+  private slowMoRestore: (() => void) | null = null;
+  private lastStackSfxTime: number = 0;
+
+  // ---- HUD ----
+  private hud!: Hud;
+
+  private hintText!: Phaser.GameObjects.Text;
+
+  // ---- Game-over UI ----
+  private goOverlay!: Phaser.GameObjects.Rectangle;
+  private goPanel!: Phaser.GameObjects.Graphics;
+  private goTitle!: Phaser.GameObjects.Text;
+  private goScoreText!: Phaser.GameObjects.Text;
+  private goHighScoreText!: Phaser.GameObjects.Text;
+  private goGatesText!: Phaser.GameObjects.Text;
+  private goRetryText!: Phaser.GameObjects.Text;
+
+  // ---- Floating score popups ----
+  private floatingTexts: Phaser.GameObjects.Text[] = [];
+
+  constructor() {
+    super({ key: 'GameScene' });
+  }
+
+  // ================================================================
+  // CREATE
+  // ================================================================
+
+  create(): void {
+    // ---- Init systems ----
+    this.inputSystem = new InputSystem(this);
+    this.scoreSystem = new ScoreSystem(this.game);
+    this.audioSystem = new AudioSystem(this);
+    this.physicsSystem = new PhysicsSystem(this);
+    this.physicsSystem.setGravity(0, 0);
+
+    // ---- Init game state ----
+    this.player = new Player();
+    this.gateManager = new GateManager();
+    this.gateRhythm = new GateRhythm();
+    this.collectibleManager = new CollectibleManager();
+    this.distance = 0;
+    this.nextGateSpawnDist = FIRST_GATE_DISTANCE;
+    this.gameOver = false;
+    this.gameStarted = false;
+    this.gatesPassed = 0;
+    this.lastDistanceScoreInt = 0;
+    this.lastTowerInt = 0;
+    this.scoreSystem.reset();
+    this.floatingTexts = [];
+    this.collectibleSprites = new Map();
+    this.towerSprites = [];
+    this.gateNumberTexts = [];
+    this.dashTrailHandle = null;
+    this.slowMoRestore = null;
+
+    // ---- Generate all textures ----
+    this.generateTextures();
+
+    // ---- Visual layers (draw order: sky → mountains → clouds → road → gate → collectible → tower → player) ----
+    this.createBackground();
+    this.createRoad();
+    this.gateGfx = this.add.graphics().setDepth(1);
+    // Collectible sprites are depth 2, created dynamically
+    // Tower sprites are depth 3, created dynamically
+    this.createPlayerSprite();
+
+    // ---- Input ----
+    this.input.on('pointerdown', (_pointer: Phaser.Input.Pointer) => {
+      if (this.gameOver) {
+        if (!this.restartAllowed) return;
+        this.restartGame();
+        return;
+      }
+      if (!this.gameStarted) {
+        this.gameStarted = true;
+        this.audioSystem.playBgm(BGM_GAMEPLAY);
+        this.tweens.add({
+          targets: this.hintText,
+          alpha: 0,
+          duration: 300,
+          onComplete: () => this.hintText.setVisible(false),
+        });
+      }
+      this.player.onPointerDown();
+      if (this.player.isHolding) {
+        // Pitch rises with tower height for tension; throttle SFX to prevent overlap
+        const now = this.time.now;
+        if (now - this.lastStackSfxTime > 80) {
+          const rate = 0.8 + (this.player.towerHeight / MAX_TOWER) * 0.6;
+          this.audioSystem.playSfx(SFX.STACK, { rate });
+          this.lastStackSfxTime = now;
+        }
+      }
+    });
+
+    this.input.on('pointerup', () => {
+      if (this.gameOver) return;
+      const wasStacking = this.player.isHolding;
+      this.player.onPointerUp();
+      if (wasStacking && this.player.isDashing) {
+        // GDD 7.3: 2-3 frame windup squash before dash burst
+        this.playerSprite.setScale(0.85, 1.2); // Compress like a spring
+        this.tweens.add({
+          targets: this.playerSprite,
+          scaleX: 1.25,
+          scaleY: 0.8,
+          duration: 60, // ~3-4 frames at 60fps
+          ease: 'Quad.easeIn',
+          onComplete: () => {
+            // Stretch into dash pose
+            this.tweens.add({
+              targets: this.playerSprite,
+              scaleX: 1.15,
+              scaleY: 0.9,
+              duration: 80,
+              ease: 'Quad.easeOut',
+            });
+          },
+        });
+        this.audioSystem.playSfx(SFX.DASH, { rate: 1.1 });
+        this.startDashTrail();
+      }
+    });
+
+    // ---- HUD ----
+    this.hud = Hud.attach(this);
+
+    this.hintText = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 80, 'Hold to stack\nRelease to dash', {
+        fontSize: '20px',
+        color: '#888888',
+        fontFamily: 'Arial, sans-serif',
+        align: 'center',
+      })
+      .setOrigin(0.5)
+      .setDepth(10);
+
+    // ---- Game-over UI (hidden) ----
+    this.createGameOverUI();
+  }
+
+  // ================================================================
+  // TEXTURE GENERATION
+  // ================================================================
+
+  private generateTextures(): void {
+    // Generate textures with dimensions matching gameplay constants
+    createTowerBlock(this, TOWER_LAYER_WIDTH, TOWER_LAYER_HEIGHT);
+    createPlayerTexture(this, PLAYER_WIDTH, PLAYER_HEIGHT);
+    createRoadTile(this);
+    createParticleDot(this);
+    createParticleShard(this);
+    createCollectibleSmall(this, COLLECTIBLE_SIZE);
+    createCollectibleLarge(this, Math.round(COLLECTIBLE_SIZE * 1.2));
+    createCollectibleCombo(this, COLLECTIBLE_SIZE);
+  }
+
+  // ================================================================
+  // VISUAL SETUP — Parallax Background
+  // ================================================================
+
+  private createBackground(): void {
+    // Sky gradient: top→bottom (BG_SKY_TOP → BG_SKY_BOTTOM)
+    const sky = this.add.graphics().setDepth(-1);
+    const steps = 40;
+    const stepH = ROAD_Y / steps;
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const r = Phaser.Math.Interpolation.Linear([
+        (COLORS.BG_SKY_TOP >> 16) & 0xff,
+        (COLORS.BG_SKY_BOTTOM >> 16) & 0xff,
+      ], t);
+      const g = Phaser.Math.Interpolation.Linear([
+        (COLORS.BG_SKY_TOP >> 8) & 0xff,
+        (COLORS.BG_SKY_BOTTOM >> 8) & 0xff,
+      ], t);
+      const b = Phaser.Math.Interpolation.Linear([
+        COLORS.BG_SKY_TOP & 0xff,
+        COLORS.BG_SKY_BOTTOM & 0xff,
+      ], t);
+      const color = (r << 16) | (g << 8) | b;
+      sky.fillStyle(color, 1);
+      sky.fillRect(0, i * stepH, GAME_WIDTH, stepH + 1);
+    }
+
+    // Far mountains — low alpha, slow parallax (*0.3)
+    this.mountainFarGfx = this.add.graphics().setDepth(-0.8);
+    this.drawMountainRange(this.mountainFarGfx, COLORS.BG_MOUNTAIN_FAR, 0.3, ROAD_Y + 20, 80, 180, 5);
+
+    // Near mountains — medium alpha, fast parallax (*0.6)
+    this.mountainNearGfx = this.add.graphics().setDepth(-0.5);
+    this.drawMountainRange(this.mountainNearGfx, COLORS.BG_MOUNTAIN_NEAR, 0.45, ROAD_Y + 40, 60, 120, 7);
+
+    // Clouds — small rounds at alpha 0.3
+    this.cloudGfx = this.add.graphics().setDepth(-0.3);
+    this.drawClouds(this.cloudGfx);
+  }
+
+  private drawMountainRange(
+    gfx: Phaser.GameObjects.Graphics,
+    color: number,
+    alpha: number,
+    baseY: number,
+    minH: number,
+    maxH: number,
+    peaks: number,
+  ): void {
+    gfx.clear();
+    const totalW = GAME_WIDTH * 2.5;
+    const totalPeaks = peaks * 2 + 1;
+
+    // Generate peak points with heights
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i <= totalPeaks; i++) {
+      const x = -GAME_WIDTH * 0.5 + (totalW / totalPeaks) * i;
+      const h = minH + Math.random() * (maxH - minH);
+      pts.push({ x, y: baseY - h });
+    }
+
+    // Sample smooth Bezier ridge from generated points
+    const samples: { x: number; y: number }[] = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const mx = (a.x + b.x) / 2;
+      // Control point pulls the curve above the midpoint for a rounded hump
+      const cpY = Math.min(a.y, b.y) - 10;
+      const cpX = mx;
+      const curve = new Phaser.Curves.QuadraticBezier(
+        new Phaser.Math.Vector2(a.x, a.y),
+        new Phaser.Math.Vector2(cpX, cpY),
+        new Phaser.Math.Vector2(b.x, b.y),
+      );
+      const segSamples = curve.getPoints(12);
+      for (const p of segSamples) {
+        samples.push(p);
+      }
+    }
+
+    gfx.fillStyle(color, alpha);
+    gfx.beginPath();
+    gfx.moveTo(pts[0].x - 40, baseY);
+    for (const p of samples) {
+      gfx.lineTo(p.x, p.y);
+    }
+    gfx.lineTo(pts[pts.length - 1].x + 40, baseY);
+    gfx.lineTo(pts[0].x - 40, baseY);
+    gfx.closePath();
+    gfx.fillPath();
+  }
+
+  private drawClouds(gfx: Phaser.GameObjects.Graphics): void {
+    gfx.clear();
+    gfx.fillStyle(COLORS.BG_CLOUD, 0.35);
+
+    // Fixed cloud positions — each cloud is 2-3 flat overlapping ellipses
+    const clouds = [
+      { x: 60, y: 95, rw: 26, rh: 15 },
+      { x: 190, y: 65, rw: 32, rh: 18 },
+      { x: 330, y: 120, rw: 22, rh: 12 },
+      { x: 470, y: 80, rw: 28, rh: 16 },
+      { x: 590, y: 140, rw: 24, rh: 14 },
+      { x: 110, y: 190, rw: 20, rh: 11 },
+      { x: 410, y: 205, rw: 26, rh: 15 },
+      { x: 660, y: 170, rw: 22, rh: 13 },
+    ];
+
+    for (const c of clouds) {
+      // Main body: wide flat ellipse
+      gfx.fillEllipse(c.x, c.y, c.rw * 2, c.rh * 2);
+      // Left lobe
+      gfx.fillEllipse(c.x - c.rw * 0.55, c.y + c.rh * 0.2, c.rw * 1.3, c.rh * 1.6);
+      // Right lobe
+      gfx.fillEllipse(c.x + c.rw * 0.5, c.y + c.rh * 0.1, c.rw * 1.2, c.rh * 1.5);
+    }
+  }
+
+  private syncBackgroundScroll(): void {
+    const distPx = this.distance * PIXELS_PER_UNIT;
+
+    // Far mountains: slow drift (*0.3)
+    this.mountainFarGfx.setX(-(distPx * 0.3) % GAME_WIDTH);
+
+    // Near mountains: faster drift (*0.6)
+    this.mountainNearGfx.setX(-(distPx * 0.6) % GAME_WIDTH);
+
+    // Clouds: subtle drift (*0.15)
+    this.cloudGfx.setX(-(distPx * 0.15) % GAME_WIDTH);
+  }
+
+  private createRoad(): void {
+    this.roadTile = this.add
+      .tileSprite(0, ROAD_Y, GAME_WIDTH, GAME_HEIGHT - ROAD_Y, 'tex_road_tile')
+      .setOrigin(0, 0)
+      .setDepth(0);
+  }
+
+  private createPlayerSprite(): void {
+    this.playerSprite = this.add
+      .sprite(PLAYER_SCREEN_X, GROUND_Y - PLAYER_HEIGHT / 2, 'tex_player')
+      .setOrigin(0.5, 1)
+      .setDepth(5);
+  }
+
+  // ================================================================
+  // UPDATE
+  // ================================================================
+
+  update(_time: number, deltaMs: number): void {
+    if (this.gameOver) return;
+
+    const dt = deltaMs / 1000;
+
+    // 1. Update player state machine
+    this.player.update(dt);
+
+    // 2. Advance distance
+    this.distance += this.player.speed * dt;
+
+    // 3. Distance-based scoring
+    const distInt = Math.floor(this.distance);
+    if (distInt > this.lastDistanceScoreInt) {
+      const pts = (distInt - this.lastDistanceScoreInt) * SCORE_DISTANCE_PER_UNIT;
+      this.scoreSystem.addScore(pts);
+      this.lastDistanceScoreInt = distInt;
+    }
+
+    // 4. Scroll all world objects
+    const scrollPx = this.player.speed * PIXELS_PER_UNIT * dt;
+    this.scrollGates(scrollPx);
+    this.scrollCollectibles(scrollPx);
+
+    // 5. Generate new gates + collectibles ahead
+    this.spawnAhead();
+
+    // 6. Check gate passage
+    const playerRightEdge = PLAYER_SCREEN_X + PLAYER_WIDTH / 2;
+    this.checkGatePassage(playerRightEdge);
+
+    // 7. Check collectible pickup
+    this.checkCollectiblePickup();
+
+    // 8. Cleanup off-screen objects
+    this.gateManager.cleanup(CLEANUP_LEFT_MARGIN);
+    this.collectibleManager.cleanup(CLEANUP_LEFT_MARGIN);
+
+    // 9. Sync visuals
+    this.syncBackgroundScroll();
+    this.syncRoadScroll();
+    this.syncPlayerVisuals();
+    this.syncTowerSprites();
+    this.drawGates();
+    this.syncGateNumbers();
+    this.syncCollectibleSprites();
+
+    // 10. Update dash trail
+    if (this.dashTrailHandle) {
+      this.dashTrailHandle.update();
+    }
+
+    // 11. Stop dash trail if no longer dashing
+    if (!this.player.isDashing && this.dashTrailHandle) {
+      this.dashTrailHandle.stop();
+      this.dashTrailHandle = null;
+    }
+
+    // 12. Update HUD tower indicator
+    this.hud.updateTowerHeight(Math.floor(this.player.towerHeight));
+
+    // 13. Tower block squashStretch on layer addition
+    this.checkTowerLayerAdded();
+  }
+
+  // ================================================================
+  // SPAWNING
+  // ================================================================
+
+  private spawnAhead(): void {
+    const lookAheadUnits = (SPAWN_LOOK_AHEAD + GAME_WIDTH - PLAYER_SCREEN_X) / PIXELS_PER_UNIT;
+    const maxGenDist = this.distance + lookAheadUnits;
+
+    while (this.nextGateSpawnDist <= maxGenDist) {
+      const gateHeight = this.gateRhythm.getNextHeight(this.nextGateSpawnDist);
+      const gateScreenX = PLAYER_SCREEN_X + (this.nextGateSpawnDist - this.distance) * PIXELS_PER_UNIT;
+      const newGateScreenX = Math.max(gateScreenX, GAME_WIDTH + 10);
+
+      this.gateManager.gates.push({
+        worldX: newGateScreenX,
+        requiredHeight: gateHeight,
+        passed: false,
+      });
+
+      const prevGateScreenX =
+        this.gateManager.gates.length >= 2
+          ? this.gateManager.gates[this.gateManager.gates.length - 2].worldX
+          : PLAYER_SCREEN_X - 50;
+
+      this.collectibleManager.spawnBetweenGates(
+        prevGateScreenX,
+        newGateScreenX,
+        this.nextGateSpawnDist,
+      );
+
+      const spacing = GateManager.getSpacingForDistance(this.nextGateSpawnDist);
+      this.nextGateSpawnDist += spacing;
+    }
+  }
+
+  // ================================================================
+  // SCROLLING
+  // ================================================================
+
+  private scrollGates(px: number): void {
+    for (const gate of this.gateManager.gates) {
+      gate.worldX -= px;
+    }
+  }
+
+  private scrollCollectibles(px: number): void {
+    for (const c of this.collectibleManager.collectibles) {
+      c.worldX -= px;
+    }
+  }
+
+  // ================================================================
+  // GATE PASSAGE CHECK
+  // ================================================================
+
+  private checkGatePassage(playerRightEdge: number): void {
+    for (const gate of this.gateManager.gates) {
+      if (gate.passed) continue;
+      if (gate.worldX > playerRightEdge) continue;
+
+      gate.passed = true;
+
+      const tower = this.player.towerHeight;
+      const required = gate.requiredHeight;
+
+      if (tower < required) {
+        // ---- FAILURE: tower too short ----
+        this.audioSystem.playSfx(SFX.GATE_SMASH);
+        this.triggerGameOver();
+        return;
+      }
+
+      const isPerfect = required <= tower && tower <= required + 2;
+      this.player.consumeTower(required);
+      this.gatesPassed++;
+
+      if (isPerfect) {
+        // ---- PERFECT PASS ----
+        this.player.incrementCombo();
+        const comboBonus = this.player.combo * SCORE_COMBO_MULT;
+        this.scoreSystem.addScore(SCORE_GATE_PERFECT + comboBonus);
+
+        // Juice: hit-stop 0.15s
+        Juice.hitStop(this, 150);
+        // Juice: screen shake
+        Juice.screenShake(this, 4, 100);
+        // Juice: particle burst at gate position
+        Juice.particleBurst(this, gate.worldX, GROUND_Y - gate.requiredHeight * TOWER_LAYER_HEIGHT, COLORS.PERFECT_GOLD, 20);
+
+        // Pitch rises with success
+        this.audioSystem.playSfx(SFX.GATE_PERFECT, { rate: 1.2 });
+
+        this.showFloatingText('PERFECT!', PLAYER_SCREEN_X, GROUND_Y - 60, '#ffdd00');
+        if (this.player.combo > 1) {
+          this.showFloatingText(
+            `Combo x${this.player.combo}`,
+            PLAYER_SCREEN_X,
+            GROUND_Y - 90,
+            '#ff8800',
+          );
+        }
+
+        // Spawn combo collectible
+        this.collectibleManager.spawnComboAfterPerfect(gate.worldX, 0.5);
+      } else {
+        // ---- NORMAL PASS ----
+        this.player.resetCombo();
+        this.scoreSystem.addScore(SCORE_GATE_NORMAL);
+
+        // Juice: light screen shake on normal pass too
+        Juice.screenShake(this, 2, 60);
+
+        // Pitch variation based on tower height
+        const rate = 1.0 + (this.player.towerHeight / MAX_TOWER) * 0.3;
+        this.audioSystem.playSfx(SFX.GATE_PASS, { rate });
+      }
+
+      break;
+    }
+  }
+
+  // ================================================================
+  // COLLECTIBLE PICKUP
+  // ================================================================
+
+  private checkCollectiblePickup(): void {
+    const playerCX = PLAYER_SCREEN_X;
+    const playerCY = GROUND_Y - PLAYER_HEIGHT / 2;
+    const halfW = PLAYER_WIDTH / 2 + COLLECTIBLE_SIZE / 2;
+    const halfH = PLAYER_HEIGHT / 2 + COLLECTIBLE_SIZE / 2;
+
+    const picked = this.collectibleManager.checkCollection(playerCX, playerCY, halfW, halfH);
+    if (picked) {
+      const layers = CollectibleManager.getLayerBonus(picked.type);
+      this.player.addTower(layers);
+
+      // Juice: squashStretch on player sprite
+      Juice.squashStretch(this, this.playerSprite, 1.3, 0.7, 80);
+
+      if (picked.type === 'small') {
+        this.scoreSystem.addScore(SCORE_COLLECTIBLE_SMALL);
+        this.audioSystem.playSfx(SFX.COLLECT_SMALL);
+        this.showFloatingText(`+${layers}`, picked.worldX, picked.worldY, '#44ff44');
+      } else if (picked.type === 'large') {
+        this.scoreSystem.addScore(SCORE_COLLECTIBLE_LARGE);
+        this.audioSystem.playSfx(SFX.COLLECT_LARGE);
+        this.showFloatingText(`+${layers}`, picked.worldX, picked.worldY, '#ffaa00');
+        // Extra particle burst for large collectible
+        Juice.particleBurst(this, picked.worldX, picked.worldY, COLORS.COLLECT_LARGE, 12);
+      } else {
+        this.scoreSystem.addScore(SCORE_COLLECTIBLE_COMBO);
+        this.player.incrementCombo();
+        this.audioSystem.playSfx(SFX.COLLECT_SMALL, { rate: 1.3 });
+        this.showFloatingText(`Combo +${layers}!`, picked.worldX, picked.worldY, '#ff44ff');
+      }
+
+      // Clean up the sprite for collected item
+      this.removeCollectibleSprite(picked);
+    }
+  }
+
+  // ================================================================
+  // GAME OVER / RESTART
+  // ================================================================
+
+  private triggerGameOver(): void {
+    this.gameOver = true;
+    this.restartAllowed = false; // Prevent accidental restart during slowMo
+
+    // Juice: particle burst at player position (crash effect)
+    Juice.particleBurst(this, PLAYER_SCREEN_X, GROUND_Y - PLAYER_HEIGHT, COLORS.DANGER_RED, 25);
+    // Juice: screen shake
+    Juice.screenShake(this, 10, 200);
+    // Juice: slow-mo failure
+    this.slowMoRestore = Juice.slowMoFailure(this, 0.15, 500).restore;
+
+    const remainingBonus = Math.floor(this.player.towerHeight) * SCORE_REMAINING_TOWER_MULT;
+    this.scoreSystem.addScore(remainingBonus);
+
+    this.audioSystem.stopBgm();
+
+    // Stop dash trail
+    if (this.dashTrailHandle) {
+      this.dashTrailHandle.stop();
+      this.dashTrailHandle = null;
+    }
+
+    this.game.events.emit(GameEvents.GAME_OVER, {
+      score: this.scoreSystem.getScore(),
+      highScore: this.scoreSystem.getHighScore(),
+      gatesPassed: this.gatesPassed,
+    });
+
+    // Show UI immediately (slowMo is already running for dramatic effect)
+    this.showGameOverUI();
+
+    // Enable restart after real-time delay (unaffected by timeScale)
+    window.setTimeout(() => {
+      this.restartAllowed = true;
+    }, 800);
+  }
+
+  private restartGame(): void {
+    // Restore normal speed
+    if (this.slowMoRestore) {
+      this.slowMoRestore();
+      this.slowMoRestore = null;
+    }
+    // Force timeScale back to normal
+    this.time.timeScale = 1;
+
+    this.player.reset();
+    this.gateManager.reset();
+    this.gateRhythm.reset();
+    this.collectibleManager.reset();
+    this.distance = 0;
+    this.nextGateSpawnDist = FIRST_GATE_DISTANCE;
+    this.gameOver = false;
+    this.gameStarted = false;
+    this.gatesPassed = 0;
+    this.lastDistanceScoreInt = 0;
+    this.lastTowerInt = 0;
+    this.scoreSystem.reset();
+
+    // Clean up floating texts
+    for (const ft of this.floatingTexts) {
+      ft.destroy();
+    }
+    this.floatingTexts = [];
+
+    // Clean up collectible sprites
+    for (const sprite of this.collectibleSprites.values()) {
+      sprite.destroy();
+    }
+    this.collectibleSprites.clear();
+
+    // Clean up tower sprites
+    for (const sprite of this.towerSprites) {
+      sprite.destroy();
+    }
+    this.towerSprites = [];
+
+    // Clean up gate number texts
+    for (const txt of this.gateNumberTexts) {
+      txt.destroy();
+    }
+    this.gateNumberTexts = [];
+
+    // Reset visuals
+    this.playerSprite.setScale(1, 1);
+    this.hideGameOverUI();
+
+    this.tweens.killTweensOf(this.hintText);
+    this.hintText.setAlpha(1).setVisible(true);
+
+    // Reset HUD tower indicator
+    this.hud.updateTowerHeight(Math.floor(this.player.towerHeight));
+  }
+
+  // ================================================================
+  // VISUAL SYNC — Road
+  // ================================================================
+
+  private syncRoadScroll(): void {
+    // Scroll the road tile based on distance traveled
+    this.roadTile.tilePositionX = this.distance * PIXELS_PER_UNIT;
+  }
+
+  // ================================================================
+  // VISUAL SYNC — Player
+  // ================================================================
+
+  private syncPlayerVisuals(): void {
+    const sprite = this.playerSprite;
+    sprite.setPosition(PLAYER_SCREEN_X, GROUND_Y);
+
+    // Squash & stretch idle animation while stacking
+    if (this.player.isHolding && !this.player.isDashing) {
+      // Subtle breathing animation while stacking
+      const breathe = Math.sin(this.time.now * 0.008) * 0.05;
+      sprite.setScale(1 - breathe, 1 + breathe);
+    }
+
+    // Stretch horizontally while dashing
+    if (this.player.isDashing) {
+      const targetScaleX = 1.2;
+      const targetScaleY = 0.85;
+      sprite.scaleX += (targetScaleX - sprite.scaleX) * 0.2;
+      sprite.scaleY += (targetScaleY - sprite.scaleY) * 0.2;
+    } else if (!this.player.isHolding) {
+      // Return to normal
+      sprite.scaleX += (1 - sprite.scaleX) * 0.15;
+      sprite.scaleY += (1 - sprite.scaleY) * 0.15;
+    }
+  }
+
+  // ================================================================
+  // VISUAL SYNC — Tower sprites
+  // ================================================================
+
+  private syncTowerSprites(): void {
+    const towerH = this.player.towerHeight;
+    const displayedLayers = Math.floor(towerH);
+    const towerBaseY = GROUND_Y - PLAYER_HEIGHT;
+
+    // Ensure we have enough sprites in the pool
+    while (this.towerSprites.length < displayedLayers) {
+      const spr = this.add
+        .sprite(PLAYER_SCREEN_X, 0, 'tex_tower_block')
+        .setOrigin(0.5, 0.5)
+        .setDepth(3);
+      this.towerSprites.push(spr);
+    }
+
+    // Hide excess sprites
+    for (let i = displayedLayers; i < this.towerSprites.length; i++) {
+      this.towerSprites[i].setVisible(false);
+    }
+
+    // Position and tint visible sprites
+    for (let i = 0; i < displayedLayers; i++) {
+      const spr = this.towerSprites[i];
+      const layerY = towerBaseY - (i + 1) * TOWER_LAYER_HEIGHT + TOWER_LAYER_HEIGHT / 2;
+      const wobble = this.player.isHolding ? Math.sin(this.time.now * 0.015 + i * 0.7) * 1.5 : 0;
+      const color = towerBlockColor(i, Math.max(displayedLayers, 1));
+
+      spr.setVisible(true);
+      spr.setPosition(PLAYER_SCREEN_X + wobble, layerY);
+      spr.setTint(color);
+    }
+
+    // Handle partial top layer (growing)
+    const partialLayer = towerH - displayedLayers;
+    if (partialLayer > 0.05) {
+      if (this.towerSprites.length <= displayedLayers) {
+        const spr = this.add
+          .sprite(PLAYER_SCREEN_X, 0, 'tex_tower_block')
+          .setOrigin(0.5, 0.5)
+          .setDepth(3);
+        this.towerSprites.push(spr);
+      }
+      const spr = this.towerSprites[displayedLayers];
+      const layerY = towerBaseY - (displayedLayers + 1) * TOWER_LAYER_HEIGHT + TOWER_LAYER_HEIGHT / 2;
+      const wobble = this.player.isHolding
+        ? Math.sin(this.time.now * 0.015 + displayedLayers * 0.7) * 1.5
+        : 0;
+      const color = towerBlockColor(displayedLayers, Math.max(displayedLayers + 1, 1));
+
+      spr.setVisible(true);
+      spr.setPosition(PLAYER_SCREEN_X + wobble, layerY);
+      spr.setScale(1, partialLayer);
+      spr.setTint(color);
+    } else if (this.towerSprites.length > displayedLayers) {
+      // Reset scale on the partial sprite if it exists
+      this.towerSprites[displayedLayers].setScale(1, 1);
+    }
+  }
+
+  /**
+   * Detect when a new tower layer is added and apply squashStretch.
+   */
+  private checkTowerLayerAdded(): void {
+    const currentInt = Math.floor(this.player.towerHeight);
+    if (currentInt > this.lastTowerInt && this.towerSprites.length > 0) {
+      // SquashStretch the top visible block
+      const topIdx = Math.min(currentInt - 1, this.towerSprites.length - 1);
+      if (topIdx >= 0 && this.towerSprites[topIdx].visible) {
+        Juice.squashStretch(this, this.towerSprites[topIdx], 1.25, 0.6, 60);
+      }
+    }
+    this.lastTowerInt = currentInt;
+  }
+
+  // ================================================================
+  // VISUAL SYNC — Gates (Graphics, Theme-colored)
+  // ================================================================
+
+  private drawGates(): void {
+    const gfx = this.gateGfx;
+    gfx.clear();
+
+    for (const gate of this.gateManager.gates) {
+      if (gate.passed) continue;
+      if (gate.worldX < CLEANUP_LEFT_MARGIN || gate.worldX > GAME_WIDTH + 50) continue;
+
+      const gx = gate.worldX;
+      const gatePixelHeight = gate.requiredHeight * TOWER_LAYER_HEIGHT;
+      const gateTop = GROUND_Y - gatePixelHeight;
+
+      const leftPostX = gx - GATE_VISUAL_WIDTH / 2;
+      const rightPostX = gx + GATE_VISUAL_WIDTH / 2 - GATE_POST_WIDTH;
+
+      const canPass = this.player.towerHeight >= gate.requiredHeight;
+      const frameColor = canPass ? COLORS.DOOR_SAFE : COLORS.DOOR_DANGER;
+
+      // Crossbar at top
+      gfx.fillStyle(COLORS.DOOR_HEADER, 1);
+      gfx.fillRect(leftPostX, gateTop, GATE_VISUAL_WIDTH, GATE_POST_WIDTH);
+
+      // Posts
+      gfx.fillStyle(frameColor, canPass ? 0.7 : 0.9);
+      gfx.fillRect(leftPostX, gateTop + GATE_POST_WIDTH, GATE_POST_WIDTH, gatePixelHeight - GATE_POST_WIDTH);
+      gfx.fillRect(rightPostX, gateTop + GATE_POST_WIDTH, GATE_POST_WIDTH, gatePixelHeight - GATE_POST_WIDTH);
+
+      // Post inner edge highlights
+      gfx.fillStyle(0xffffff, 0.15);
+      gfx.fillRect(leftPostX + 1, gateTop + GATE_POST_WIDTH, 1, gatePixelHeight - GATE_POST_WIDTH);
+      gfx.fillRect(rightPostX + 1, gateTop + GATE_POST_WIDTH, 1, gatePixelHeight - GATE_POST_WIDTH);
+
+      // Height number on crossbar
+      if (gate.requiredHeight > 0) {
+        // Simple visual: thicker crossbar for higher gates
+        const barThickness = Math.max(2, Math.min(GATE_POST_WIDTH, gate.requiredHeight));
+        gfx.fillStyle(frameColor, 0.5);
+        gfx.fillRect(leftPostX, gateTop + 1, GATE_VISUAL_WIDTH, barThickness);
+      }
+    }
+  }
+
+  // ================================================================
+  // VISUAL SYNC — Gate height numbers
+  // ================================================================
+
+  private syncGateNumbers(): void {
+    const gateCount = this.gateManager.gates.length;
+    let textIdx = 0;
+
+    for (let i = 0; i < gateCount; i++) {
+      const gate = this.gateManager.gates[i];
+      if (gate.passed) continue;
+      if (gate.worldX < CLEANUP_LEFT_MARGIN || gate.worldX > GAME_WIDTH + 50) continue;
+
+      const canPass = this.player.towerHeight >= gate.requiredHeight;
+      const gx = gate.worldX;
+      const gatePixelHeight = gate.requiredHeight * TOWER_LAYER_HEIGHT;
+      const gateTop = GROUND_Y - gatePixelHeight;
+      const textX = gx;
+      const textY = gateTop - 12;
+
+      // Grow or reuse text from pool
+      let txt: Phaser.GameObjects.Text;
+      if (textIdx < this.gateNumberTexts.length) {
+        txt = this.gateNumberTexts[textIdx];
+      } else {
+        txt = this.add
+          .text(0, 0, '', {
+            fontSize: '18px',
+            fontFamily: "'Segoe UI', Arial, sans-serif",
+            fontStyle: 'bold',
+            stroke: '#000000',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5, 1)
+          .setDepth(4);
+        this.gateNumberTexts.push(txt);
+      }
+
+      txt.setText(String(gate.requiredHeight));
+      txt.setPosition(textX, textY);
+      txt.setColor(canPass ? '#ffffff' : '#ff4444');
+      txt.setVisible(true);
+      textIdx++;
+    }
+
+    // Hide unused text objects
+    for (let i = textIdx; i < this.gateNumberTexts.length; i++) {
+      this.gateNumberTexts[i].setVisible(false);
+    }
+  }
+
+  // ================================================================
+  // VISUAL SYNC — Collectible sprites
+  // ================================================================
+
+  private syncCollectibleSprites(): void {
+    // Track which collectibles should have sprites
+    const activeIds = new Set<string>();
+
+    for (const c of this.collectibleManager.collectibles) {
+      if (c.collected) continue;
+      if (c.worldX < CLEANUP_LEFT_MARGIN || c.worldX > GAME_WIDTH + 50) continue;
+
+      const id = this.collectibleId(c);
+      activeIds.add(id);
+
+      let sprite = this.collectibleSprites.get(id);
+      if (!sprite) {
+        sprite = this.createCollectibleSprite(c);
+        this.collectibleSprites.set(id, sprite);
+      }
+
+      // Update position
+      sprite.setPosition(c.worldX, c.worldY);
+      sprite.setVisible(true);
+
+      // Pulse animation for all collectibles
+      const pulse = 1 + Math.sin(this.time.now * 0.004) * 0.1;
+      sprite.setScale(pulse);
+    }
+
+    // Hide/destroy sprites for collectibles no longer active
+    for (const [id, sprite] of this.collectibleSprites) {
+      if (!activeIds.has(id)) {
+        sprite.destroy();
+        this.collectibleSprites.delete(id);
+      }
+    }
+  }
+
+  private createCollectibleSprite(c: CollectibleData): Phaser.GameObjects.Sprite {
+    let textureKey: string;
+    switch (c.type) {
+      case 'small':
+        textureKey = 'tex_collect_small';
+        break;
+      case 'large':
+        textureKey = 'tex_collect_large';
+        break;
+      case 'combo':
+        textureKey = 'tex_collect_combo';
+        break;
+    }
+    return this.add.sprite(c.worldX, c.worldY, textureKey).setDepth(2);
+  }
+
+  private removeCollectibleSprite(c: CollectibleData): void {
+    const id = this.collectibleId(c);
+    const sprite = this.collectibleSprites.get(id);
+    if (sprite) {
+      // Pop animation on collection
+      this.tweens.add({
+        targets: sprite,
+        scaleX: 0,
+        scaleY: 0,
+        alpha: 0,
+        duration: 200,
+        ease: 'Back.easeIn',
+        onComplete: () => {
+          sprite.destroy();
+          this.collectibleSprites.delete(id);
+        },
+      });
+    }
+  }
+
+  private collectibleId(c: CollectibleData): string {
+    return `${c.type}_${c.worldX.toFixed(1)}_${c.worldY.toFixed(1)}`;
+  }
+
+  // ================================================================
+  // DASH TRAIL
+  // ================================================================
+
+  private startDashTrail(): void {
+    if (this.dashTrailHandle) {
+      this.dashTrailHandle.stop();
+    }
+    this.dashTrailHandle = Juice.dashTrail(this, this.playerSprite, COLORS.PARTICLE_DASH);
+  }
+
+  // ================================================================
+  // FLOATING TEXT — easeOutBack rise + fade
+  // ================================================================
+
+  private showFloatingText(text: string, x: number, y: number, color: string): void {
+    const ft = this.add
+      .text(x, y, text, {
+        fontSize: '22px',
+        color,
+        fontFamily: "'Segoe UI', Arial, sans-serif",
+        fontStyle: 'bold',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(15);
+
+    // GDD 7.3: easeOutBack + 0.5s fade
+    this.tweens.add({
+      targets: ft,
+      y: y - 50,
+      alpha: { from: 1, to: 0 },
+      duration: 600,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        ft.destroy();
+        const idx = this.floatingTexts.indexOf(ft);
+        if (idx >= 0) this.floatingTexts.splice(idx, 1);
+      },
+    });
+
+    this.floatingTexts.push(ft);
+  }
+
+  // ================================================================
+  // GAME-OVER UI — upgraded with Theme colors
+  // ================================================================
+
+  private createGameOverUI(): void {
+    // Dark semi-transparent overlay
+    this.goOverlay = this.add
+      .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.75)
+      .setDepth(20)
+      .setVisible(false);
+
+    // Decorative panel background
+    this.goPanel = this.add.graphics().setDepth(21).setVisible(false);
+
+    this.goTitle = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 140, 'GAME OVER', {
+        fontSize: '36px',
+        fontFamily: "'Segoe UI', Arial, sans-serif",
+        color: Phaser.Display.Color.IntegerToColor(COLORS.DANGER_RED).rgba,
+        fontStyle: 'bold',
+        stroke: '#000000',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5)
+      .setDepth(22)
+      .setVisible(false);
+
+    this.goScoreText = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 60, '', {
+        fontSize: '32px',
+        fontFamily: "'Segoe UI', Arial, sans-serif",
+        color: '#ffffff',
+        fontStyle: 'bold',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(22)
+      .setVisible(false);
+
+    this.goHighScoreText = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 15, '', {
+        fontSize: '20px',
+        fontFamily: "'Segoe UI', Arial, sans-serif",
+        color: Phaser.Display.Color.IntegerToColor(COLORS.HUD_HIGH_SCORE).rgba,
+        stroke: '#000000',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setDepth(22)
+      .setVisible(false);
+
+    this.goGatesText = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 30, '', {
+        fontSize: '18px',
+        fontFamily: "'Segoe UI', Arial, sans-serif",
+        color: '#cccccc',
+        stroke: '#000000',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setDepth(22)
+      .setVisible(false);
+
+    this.goRetryText = this.add
+      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 90, '[ Tap to Retry ]', {
+        fontSize: '22px',
+        fontFamily: "'Segoe UI', Arial, sans-serif",
+        color: Phaser.Display.Color.IntegerToColor(COLORS.SUCCESS_GREEN).rgba,
+        fontStyle: 'bold',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(22)
+      .setVisible(false);
+  }
+
+  private showGameOverUI(): void {
+    const score = this.scoreSystem.getScore();
+    const highScore = this.scoreSystem.getHighScore();
+
+    // Draw panel background
+    const panelW = 260;
+    const panelH = 260;
+    const panelX = GAME_WIDTH / 2 - panelW / 2;
+    const panelY = GAME_HEIGHT / 2 - panelH / 2;
+    this.goPanel.clear();
+    this.goPanel.fillStyle(COLORS.ROAD_SURFACE, 0.95);
+    this.goPanel.fillRoundedRect(panelX, panelY, panelW, panelH, 16);
+    this.goPanel.lineStyle(2, COLORS.DOOR_FRAME, 0.5);
+    this.goPanel.strokeRoundedRect(panelX, panelY, panelW, panelH, 16);
+    this.goPanel.setVisible(true);
+
+    this.goOverlay.setVisible(true);
+    this.goTitle.setVisible(true);
+    this.goScoreText.setText(`Score: ${score}`).setVisible(true);
+    this.goHighScoreText.setText(`Best: ${highScore}`).setVisible(true);
+    this.goGatesText.setText(`Gates Passed: ${this.gatesPassed}`).setVisible(true);
+    this.goRetryText.setVisible(true);
+
+    // Pulsing retry text
+    this.tweens.add({
+      targets: this.goRetryText,
+      alpha: 0.4,
+      duration: 600,
+      yoyo: true,
+      repeat: -1,
+    });
+  }
+
+  private hideGameOverUI(): void {
+    this.goOverlay.setVisible(false);
+    this.goPanel.setVisible(false);
+    this.goTitle.setVisible(false);
+    this.goScoreText.setVisible(false);
+    this.goHighScoreText.setVisible(false);
+    this.goGatesText.setVisible(false);
+    this.goRetryText.setVisible(false);
+
+    this.tweens.killTweensOf(this.goRetryText);
+    this.goRetryText.setAlpha(1);
+  }
+}

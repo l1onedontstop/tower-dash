@@ -1,0 +1,541 @@
+{
+  "results": [
+    {
+      "suite": "StateMachine",
+      "name": "1.1 Initial state SLIDE",
+      "passed": true,
+      "message": "tower=1",
+      "data": {
+        "state": {
+          "state": "SLIDE",
+          "towerHeight": 1,
+          "isHolding": false,
+          "isDashing": false,
+          "speed": 5,
+          "distance": 10.235369333333333,
+          "score": 10,
+          "gameOver": false,
+          "gameStarted": false,
+          "gatesPassed": 0,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.2 SLIDE→STACK on pointerdown",
+      "passed": true,
+      "message": "tower=3.5",
+      "data": {
+        "state": {
+          "state": "STACK",
+          "towerHeight": 3.4997222222222213,
+          "isHolding": true,
+          "isDashing": false,
+          "speed": 5,
+          "distance": 11.60054999999997,
+          "score": 11,
+          "gameOver": false,
+          "gameStarted": true,
+          "gatesPassed": 0,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.3 STACK→DASH on pointerup",
+      "passed": true,
+      "message": "tower=5.999583333333334 (preserved)",
+      "data": {
+        "state": {
+          "state": "DASH",
+          "towerHeight": 5.999583333333334,
+          "isHolding": false,
+          "isDashing": true,
+          "speed": 17.9898437107406,
+          "distance": 24.010950920069973,
+          "score": 24,
+          "gameOver": false,
+          "gameStarted": true,
+          "gatesPassed": 0,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.4 DASH→DASH_STACK on pointerdown",
+      "passed": true,
+      "message": "",
+      "data": {
+        "state": {
+          "state": "DASH_STACK",
+          "towerHeight": 3.9718333333333344,
+          "isHolding": true,
+          "isDashing": true,
+          "speed": 17.996268585999353,
+          "distance": 25.942432696287042,
+          "score": 35,
+          "gameOver": false,
+          "gameStarted": true,
+          "gatesPassed": 1,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.5 DASH_STACK→DASH on pointerup",
+      "passed": true,
+      "message": "state=DASH",
+      "data": {
+        "state": {
+          "state": "DASH",
+          "towerHeight": 3.9720000000000013,
+          "isHolding": false,
+          "isDashing": true,
+          "speed": 17.995695449587608,
+          "distance": 25.810132183188344,
+          "score": 35,
+          "gameOver": false,
+          "gameStarted": true,
+          "gatesPassed": 1,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.6 Tower=0→SLIDE auto-recovery",
+      "passed": true,
+      "message": "state=SLIDE",
+      "data": {
+        "state": {
+          "state": "SLIDE",
+          "towerHeight": 0,
+          "isHolding": false,
+          "isDashing": false,
+          "speed": 5.027316942426697,
+          "distance": 12.63862645772177,
+          "score": 12,
+          "gameOver": false,
+          "gameStarted": false,
+          "gatesPassed": 0,
+          "combo": 0
+        },
+        "errors": 0
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.7 Rapid tap stability (20 taps)",
+      "passed": true,
+      "message": "state=DASH, console errors=1",
+      "data": {
+        "state": {
+          "state": "DASH",
+          "towerHeight": 1.2215833333333332,
+          "isHolding": false,
+          "isDashing": true,
+          "speed": 17.99999999888739,
+          "distance": 57.449724709092656,
+          "score": 142,
+          "gameOver": false,
+          "gameStarted": true,
+          "gatesPassed": 2,
+          "combo": 2
+        },
+        "tapErrors": 1
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.8 Hold with slight movement",
+      "passed": true,
+      "message": "state=DASH",
+      "data": {
+        "state": {
+          "state": "DASH",
+          "towerHeight": 10.72163888888889,
+          "isHolding": false,
+          "isDashing": true,
+          "speed": 5,
+          "distance": 15.84286666666665,
+          "score": 15,
+          "gameOver": false,
+          "gameStarted": true,
+          "gatesPassed": 0,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "StateMachine",
+      "name": "1.9 Max tower capped at 25",
+      "passed": true,
+      "message": "tower=25.0",
+      "data": {
+        "state": {
+          "state": "STACK",
+          "towerHeight": 25,
+          "isHolding": true,
+          "isDashing": false,
+          "speed": 5,
+          "distance": 35.00754600000006,
+          "score": 45,
+          "gameOver": false,
+          "gameStarted": true,
+          "gatesPassed": 1,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Performance",
+      "name": "2.1 FPS baseline (18s play, ~60fps target)",
+      "passed": true,
+      "message": "avg=60.5fps, p50=60.5fps, <50fps=0.0%",
+      "data": {
+        "fpsData": {
+          "avg": 60.5,
+          "min": 60.1,
+          "max": 60.8,
+          "p50": 60.5,
+          "p10": 60.2,
+          "count": 611,
+          "below50": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Performance",
+      "name": "2.2 Object count bounded (<500)",
+      "passed": true,
+      "message": "init=21, final=29, tower=7, float=0",
+      "data": {
+        "initial": {
+          "children": 21,
+          "towerSprites": 1,
+          "floatingTexts": 0
+        },
+        "final": {
+          "children": 29,
+          "towerSprites": 7,
+          "floatingTexts": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Performance",
+      "name": "2.3 Long session (2+ min) FPS stable",
+      "passed": true,
+      "message": "late avg=60.5fps, p50=60.5fps",
+      "data": {
+        "lateFpsData": {
+          "avg": 60.5,
+          "min": 60.4,
+          "max": 60.7,
+          "p50": 60.5,
+          "p10": 60.4,
+          "count": 393,
+          "below50": 0
+        },
+        "errors": 5
+      }
+    },
+    {
+      "suite": "Boundary",
+      "name": "3.1 Repeat restart x5 — no state leak",
+      "passed": true,
+      "message": "state=SLIDE, gameOver=false",
+      "data": {
+        "state": {
+          "state": "SLIDE",
+          "towerHeight": 1,
+          "isHolding": false,
+          "isDashing": false,
+          "speed": 5,
+          "distance": 2.9998999999999985,
+          "score": 2,
+          "gameOver": false,
+          "gameStarted": false,
+          "gatesPassed": 0,
+          "combo": 0
+        },
+        "errors": 0
+      }
+    },
+    {
+      "suite": "Boundary",
+      "name": "3.2 Game Over→Retry—full reset",
+      "passed": false,
+      "message": "gameOver=false, score=2",
+      "data": {
+        "goTexts": {
+          "title": "GAME OVER",
+          "scoreText": "Score: 25",
+          "highScore": "Best: 178",
+          "gates": "Gates Passed: 0",
+          "retry": "[ Tap to Retry ]"
+        },
+        "state": {
+          "state": "SLIDE",
+          "towerHeight": 1,
+          "isHolding": false,
+          "isDashing": false,
+          "speed": 5,
+          "distance": 2.6667000000000005,
+          "score": 2,
+          "gameOver": false,
+          "gameStarted": false,
+          "gatesPassed": 0,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Boundary",
+      "name": "3.3 No dead gates (MAX_TOWER >= max gate)",
+      "passed": true,
+      "message": "MAX_TOWER=25 >= GateMax=25 — all gates passable"
+    },
+    {
+      "suite": "Balance",
+      "name": "4.1 Gate1 passable (tower=3, 0.5s stack)",
+      "passed": true,
+      "message": "gates=1, gameOver=true, tower=2.1666388888888903",
+      "data": {
+        "state": {
+          "state": "DASH",
+          "towerHeight": 2.1666388888888903,
+          "isHolding": false,
+          "isDashing": true,
+          "speed": 17.999999946868492,
+          "distance": 48.09754696583389,
+          "score": 62,
+          "gameOver": true,
+          "gameStarted": true,
+          "gatesPassed": 1,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Balance",
+      "name": "4.2 Overstack (4s hold) breezes ≥3 gates",
+      "passed": true,
+      "message": "gates=4, gameOver=true, score=158",
+      "data": {
+        "state": {
+          "state": "DASH",
+          "towerHeight": 12.331916666666704,
+          "isHolding": false,
+          "isDashing": true,
+          "speed": 17.99999999999999,
+          "distance": 94.42132377147674,
+          "score": 158,
+          "gameOver": true,
+          "gameStarted": true,
+          "gatesPassed": 4,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Balance",
+      "name": "4.3 Newbie simulation (3 runs)",
+      "passed": false,
+      "message": "avg gates=1.7 (expect 3-5), avg duration=3.3s",
+      "data": {
+        "runStats": [
+          {
+            "gates": 1,
+            "duration": 2.064
+          },
+          {
+            "gates": 2,
+            "duration": 3.583
+          },
+          {
+            "gates": 2,
+            "duration": 4.14
+          }
+        ],
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Audio",
+      "name": "5.1 All 8 audio keys load",
+      "passed": true,
+      "message": "8/8 loaded",
+      "data": {
+        "audioKeys": [
+          {
+            "key": "sfx_stack_player",
+            "exists": true
+          },
+          {
+            "key": "sfx_dash_player",
+            "exists": true
+          },
+          {
+            "key": "sfx_gate_pass",
+            "exists": true
+          },
+          {
+            "key": "sfx_gate_perfect",
+            "exists": true
+          },
+          {
+            "key": "sfx_gate_smash",
+            "exists": true
+          },
+          {
+            "key": "sfx_collect_small",
+            "exists": true
+          },
+          {
+            "key": "sfx_collect_large",
+            "exists": true
+          },
+          {
+            "key": "bgm_gameplay",
+            "exists": true
+          }
+        ],
+        "errors": 0
+      }
+    },
+    {
+      "suite": "Audio",
+      "name": "5.2 SFX fires: stack + dash",
+      "passed": true,
+      "message": "played: sfx_stack_player, sfx_dash_player, sfx_stack_player, sfx_dash_player, sfx_gate_pass, sfx_gate_smash",
+      "data": {
+        "sfxLog": [
+          "sfx_stack_player",
+          "sfx_dash_player",
+          "sfx_stack_player",
+          "sfx_dash_player",
+          "sfx_gate_pass",
+          "sfx_gate_smash"
+        ],
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Audio",
+      "name": "5.3 BGM context active after game start",
+      "passed": true,
+      "message": "Web Audio context running",
+      "data": {
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Audio",
+      "name": "5.4 No audio 404 errors",
+      "passed": true,
+      "message": "Clean",
+      "data": {
+        "errors": [
+          "Failed to load resource: the server responded with a status of 404 (Not Found)"
+        ]
+      }
+    },
+    {
+      "suite": "Viewport",
+      "name": "6.1 390x844 — canvas fills viewport",
+      "passed": true,
+      "message": "canvas=390x844",
+      "data": {
+        "box": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 844
+        },
+        "errors": 0
+      }
+    },
+    {
+      "suite": "Viewport",
+      "name": "6.2 320x568 (iPhone SE) — canvas visible",
+      "passed": true,
+      "message": "canvas=262x568",
+      "data": {
+        "box": {
+          "x": 42.765625,
+          "y": 0,
+          "width": 262.453125,
+          "height": 568
+        },
+        "errors": 0
+      }
+    },
+    {
+      "suite": "Viewport",
+      "name": "6.3 414x896 (iPhone 11 Pro Max) — canvas visible",
+      "passed": true,
+      "message": "canvas=414x896",
+      "data": {
+        "box": {
+          "x": 0,
+          "y": 0.03125,
+          "width": 414,
+          "height": 895.9375
+        },
+        "errors": 0
+      }
+    },
+    {
+      "suite": "Viewport",
+      "name": "6.4 Game playable at 390x844",
+      "passed": false,
+      "message": "state=DASH",
+      "data": {
+        "state": {
+          "state": "DASH",
+          "towerHeight": 2.9940555555555486,
+          "isHolding": false,
+          "isDashing": true,
+          "speed": 17.999999656600075,
+          "distance": 42.35860775533674,
+          "score": 56,
+          "gameOver": true,
+          "gameStarted": true,
+          "gatesPassed": 1,
+          "combo": 0
+        },
+        "errors": 1
+      }
+    },
+    {
+      "suite": "Persistence",
+      "name": "7.1 High score persists across reload",
+      "passed": false,
+      "message": "before=796, after=796",
+      "data": {
+        "errors": 0
+      }
+    }
+  ],
+  "passed": 23,
+  "failed": 4,
+  "total": 27,
+  "timestamp": "2026-08-03T12:09:50.617Z"
+}

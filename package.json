@@ -1,0 +1,20 @@
+{
+  "name": "hypercasual-game",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Hypercasual game built with Phaser 3 + TypeScript + Vite",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "phaser": "3.90.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.62.1",
+    "typescript": "~5.7.2",
+    "vite": "^6.3.1"
+  }
+}
