@@ -114,8 +114,11 @@ export class GameButton extends Phaser.GameObjects.Container {
     scene.add.existing(this);
 
     if (!disabled) {
+      // v38c: +8px hit-area padding — fingers are imprecise; a tap just off
+      // the button edge should still register instead of falling through to
+      // the scene's restart handler.
       this.setInteractive(
-        new Phaser.Geom.Rectangle(-width / 2, -height / 2, width, height),
+        new Phaser.Geom.Rectangle(-width / 2 - 8, -height / 2 - 8, width + 16, height + 16),
         Phaser.Geom.Rectangle.Contains,
       );
       // v38b fix: fire onClick on pointerdown (not pointerup). The press tween

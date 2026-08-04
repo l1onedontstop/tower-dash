@@ -91,7 +91,6 @@ export class GameScene extends Phaser.Scene {
   private distance: number = 0;
   private nextGateSpawnDist: number = 0;
   private gameOver: boolean = false;
-  private restartAllowed: boolean = false;
   private gameStarted: boolean = false;
   private gatesPassed: number = 0;
   private lastDistanceScoreInt: number = 0;
@@ -314,11 +313,11 @@ export class GameScene extends Phaser.Scene {
     // ---- Input ----
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.gameOver) {
-        // v38b: taps on the panel's action buttons are consumed by them — don't
-        // also restart the run (the plugin-level handler fires for every tap).
-        if (this.gameOverPanel.isOverActionButton(pointer)) return;
-        if (!this.restartAllowed) return;
-        this.restartGame();
+        // v38c: stray taps on the game-over screen do NOT restart — on a touch
+        // device a slightly-off tap was instantly restarting the run and hiding
+        // the buttons before they could be pressed. Only the panel's action
+        // buttons act (retry → restartGame, shop → openUpgradeShop).
+        void pointer;
         return;
       }
       if (!this.gameStarted) {
@@ -1089,7 +1088,6 @@ export class GameScene extends Phaser.Scene {
 
   private triggerGameOver(reason: 'crash_low' | 'crash_high' = 'crash_low'): void {
     this.gameOver = true;
-    this.restartAllowed = false; // Prevent accidental restart during slowMo
     this.slotIndicator?.hide();
 
     // ---- V3.2: Different crash message per reason (GDD §4.1 failure attribution) ----
@@ -1162,11 +1160,6 @@ export class GameScene extends Phaser.Scene {
     // drama before the panel interrupts them. showGameOverUI restores
     // timeScale first so the entrance choreography runs at normal speed.
     window.setTimeout(() => this.showGameOverUI(), 600);
-
-    // Enable restart after real-time delay (unaffected by timeScale)
-    window.setTimeout(() => {
-      this.restartAllowed = true;
-    }, 800);
   }
 
   private restartGame(): void {
