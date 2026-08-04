@@ -102,4 +102,74 @@ judge-slot 提出的 5 条 + 我自己发现：
 - `scripts/self-play.mjs` / `skill-play.mjs` / `verify-*.mjs` — 自测与验证脚本
 - `tests/stuck-after-upgrade.spec.ts` — 卡死回归测试
 
+---
+
+## 八、v3.8 精修轮 —— 第五节待办全部收尾
+
+| # | 待办 | 落地 |
+|---|------|------|
+| 1 | 教学段窗口收紧 | ✅ 第 2-3 道门窗口收窄 1 层（`slotWindowForGate`），**第 1 道门保持全窗口**——GDD 保证新手必过首门（QA 实测 0.5s 堆叠 ≈6.05 层，收窄首门会翻车，所以只收 2-3 门） |
+| 2 | DASH_STACK 自动停止提示 | ✅ 堆叠被安全顶限截停时弹出「堆叠到顶，松手!」（1.2s 节流，`lastDashStackHintTime`） |
+| 3 | 槽位指示器动态缩放 | ✅ `PX_PER_LAYER` 改为按门高逐帧计算，指示条缩放锚定门附近 `[门−4, 门+窗+6]`，安全窗永远可读 |
+| 4 | getSlotWindow 键名语义 | ✅ 升级键 `perfectWindow` → **`slotWindow`**（存读档自动迁移旧键），商店数值改为真实 `getSlotWindow`，删掉误导的 `getPerfectWindow` 死函数；商店名「完美窗口」→「通过容错」 |
+| 5 | 差一点完美用 towerBefore | ✅ 复核确认 v3.2 起即用 `tower`（consumeTower 前捕获）= towerBefore，无需改动 |
+
+**验证**：`tsc --noEmit` ✅ · build ✅ · v3-integration 7/7 ✅ · stuck-after-upgrade ✅ · verify-economy 155 ✅ · verify-meta-asserts 150 ✅（含迁移断言）· self-play 高手 15 门 vs 乱按 2 门 vs 长按 0 门 ✅
+
+**注意（既有问题，非本轮引入）**：`qa-run.ts` 的 Balance 4.1-4.3 / Viewport 6.4 / Persistence 7.1 在 HEAD 即失败（0.5s 堆叠实测 6.05 层紧贴窗口上限 6、Overstack 期望与 v3.2 槽位机制冲突属陈旧断言）；`tests/integration.spec.ts` 与 `tests/qa-comprehensive.spec.ts` 用 `__dirname` 在 ESM 下无法加载（同 HEAD）。
+
+---
+
+## 九、v38 UI/动画全面升级 —— 独立审美评审驱动（评审综合 4.1/10 → 复测 6.9/10）
+
+**流程**：主控抓 8 张基线截图 → 派独立审美评审子agent 真机试玩 60+ 帧 + 场景图 introspection + 取色 → 打分 **4.1/10**（UI 4.0 / 游戏内 3.5 / 动画 5.5 / 整体 3.5）→ 对话迭代产出 `docs/v38-design-spec.md`（332 行可实施规格）→ 用户确认"A-D+E 一次做完" → 分批实施：
+
+| 批次 | 内容 | 落地文件 |
+|---|---|---|
+| 1 | 塔渐变 HSV 插值（消灭脏灰）+ 贴图白烤+tint（消灭相乘变暗）+ 地图提亮 20-30% + 地平线光带 | Theme.ts / TextureFactory.ts / maps.ts / GameScene |
+| 2 | GameButton 实体按钮组件（三变体+禁用态+按下缩放），替换 11 处方括号文字 | 新建 GameButton.ts / 三场景 |
+| 3 | 结算面板错峰入场（遮罩→面板上滑→分数滚动→按钮逐颗）+ 慢动作时序修复 + 150ms camera fade 转场 | GameOverPanel / 新建 SceneTransitions.ts / 三场景 |
+| 4 | Perfect 反馈升级：hit-stop 90ms 只冻世界（setTimeout 错开庆典）、48×6px 粒子+白闪+大块、金色屏闪、camera zoom、冲击波圆环 | Juice / GameScene / TextureFactory |
+| 5 | 3 档字号消灭 9-11px 蚂蚁字、教程重叠修复、商店卡片呼吸、中屏太阳+双层云 | UpgradeScene / MetaSelectScene / SlotIndicator / GameScene |
+
+**验证**：tsc ✅ · build ✅ · v3-integration 8/8 ✅ · verify-economy 155 ✅ · verify-meta-asserts 150 ✅（含提亮后的新调色板断言）
+
+**复测（`docs/v38b-aesthetic-review.md`）**：独立审美评审再次真机试玩 + 毫秒级时序探针 + 取色，**综合 6.9/10**（UI 4.0→6.5 / 游戏内 3.5→7.0 / 动画 5.5→7.5 / 整体 3.5→6.5）。14 项修复全部实测通过：塔中间色变黄绿（`#a6e65c` 非脏灰）、路面 `#142030→#526476`、结算面板错峰入场毫秒级吻合设计时间轴、GameButton 按下 0.94 符合规格、蚂蚁字清零。
+
+**剩余扣分（下一轮胜负手在 meta 页）**：①商店/选人页背景 `#1a1a2e`+卡片 `#2c3e50` 仍低对比偏暗（最大单项）；②12px 残留 ~10 处；③结算标题 36→44px；④卡片呼吸过 subtle；⑤中屏留白只填一半；⑥卡片无 hover 抬升。评审建议 meta 页提亮+卡片动效后 7.5+ 稳。
+
+---
+
+## 十、v38b 用户实测反馈轮（2026-08-04）
+
+| 用户反馈 | 根因 | 修复 |
+|---|---|---|
+| 结算面板背景位置不对（文字飘在面板外） | 入场 tween 对"绝对坐标绘制"的面板 Graphics 做 setY → 背景矩形双重偏移到 `2×panelY`（约低 180px），文字留在正确位置 | 面板矩形改**局部坐标**绘制 + Graphics 定位到 (panelX,panelY)，探针验证对齐（rect 249 / 标题 279 / 按钮 581 全在矩形内）；豆包文本模型独立确认了同一错位 |
+| 太阳上下漂移进面板 | 太阳呼吸 tween 基准错（Graphics y0→154 而非 150↔154） | Graphics 锚定 (300,150) + 圆圈画局部原点，实测稳定 150-154 |
+| 完美特效太亮 | 闪屏 α0.55 / zoom 1.08 / 48 粒子 | 收柔：闪屏 α0.35、zoom 1.05、金粒 36、白闪 6 |
+| 商店点不开直接进游戏 | ①GameButton onClick 依赖 pointerup 被 pointerout 抢清；②GameScene 插件级 pointerdown 同时触发 restart（原版靠瞬时 scene.start 掩盖竞态） | ①onClick 改 pointerdown 触发；②`isOverActionButton` 检查，点按钮时跳过 restart。探针验证点击商店按钮 UpgradeScene 激活 |
+
+**验证**：tsc ✅ · build ✅ · v3-integration 8/8 ✅ · stuck-after-upgrade ✅ · verify-economy 155 ✅ · verify-meta-asserts 150 ✅
+
+---
+
+## 十一、v38c meta 页提亮轮（2026-08-04）
+
+用户把商店页截图给豆包分析（豆包文本模型基于 ASCII+取色确认）——meta 页对比度不足、留白失衡、按钮贴底。已修复：
+
+| 问题 | 修复 |
+|---|---|
+| 背景 `#1a1a2e` vs 卡片 `#2c3e50` 对比度仅 13%（<30% 下限），糊成一团 | 背景 → `#26395a`，卡片 → `#3a5577`（商店+选人统一），描边 0.1→0.28 |
+| 卡片到底部按钮 25-27% 空区 | 卡高 84→96、间距加大，按钮上移（商店 y700/760，选人 y770） |
+| 商店两个按钮垂直重叠 14px + 开始游戏贴底部安全区 | 按钮分开（y700/760），底部留出安全区 |
+| 金币数值无固定位 | 顶部金色药丸底收纳金币 |
+| 无状态可视 | 可升级/满级卡金色描边、选中卡金色描边 |
+| 文字对比不足 | 灰字 `#aaaaaa`→`#b8c4d4` |
+
+验证：tsc ✅ · build ✅ · v3-integration 8/8 ✅。
+
+**复测（`docs/v38c-aesthetic-review.md`）：6.9 → 7.3/10**（UI 6.5→7.5 / 游戏内 7.0 / 动画 7.5 / 整体 6.5→7.0）。评审实测：页面平均亮度商店 59.9→83.6、选人 52.9→80.2；卡底→按钮空隙 191px→37px；按钮底边距 60px 不贴安全区；灰字对比度 4.3-4.8:1 AA 达标；商店→选人→tab 全链路真实点击无回归。
+
+**诚实剩余**：①选人页金币无药丸（两页不一致）；②12px 微字残留 11 处；③卡片无 hover 反馈/呼吸偏 subtle；④商店药丸 alpha 0.18 太浅；⑤商店升级卡成本按钮仍是纯文本（与选人页 GameButton 不统一）。评审预计这些做完可冲 7.8-8.0。
+
 *报告由主控在通宵开发完成后生成 — 2026-08-04 晨*

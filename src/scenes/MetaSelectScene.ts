@@ -10,6 +10,8 @@
 
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from '../types';
+import { GameButton } from '../ui/GameButton';
+import { transitionTo, fadeIn } from '../ui/SceneTransitions';
 import { GoldSystem } from '../systems/gold/GoldSystem';
 import { ProgressSystem } from '../systems/progress/ProgressSystem';
 import {
@@ -37,11 +39,11 @@ const HEADER_Y = 30;
 const TAB_Y = 70;
 const TAB_H = 36;
 const CARD_W = 340;
-const CARD_H = 84;
-const CARD_GAP = 8;
+const CARD_H = 96;
+const CARD_GAP = 12;
 const CARD_X = (GAME_WIDTH - CARD_W) / 2;
 const FIRST_CARD_Y = TAB_Y + TAB_H + 12;
-const BOTTOM_BTN_Y = GAME_HEIGHT - 50;
+const BOTTOM_BTN_Y = GAME_HEIGHT - 74;
 
 // ================================================================
 
@@ -61,8 +63,6 @@ export class MetaSelectScene extends Phaser.Scene {
   private cardElements: Phaser.GameObjects.GameObject[] = [];
 
   // Bottom buttons
-  private backBtn!: Phaser.GameObjects.Text;
-  private startBtn!: Phaser.GameObjects.Text;
 
   constructor() {
     super({ key: 'MetaSelectScene' });
@@ -78,17 +78,20 @@ export class MetaSelectScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.cameras.main.setBackgroundColor('#1a1a2e');
+    // v38: soft reveal when arriving via a scene transition
+    fadeIn(this);
 
-    // ---- Title + Gold display ----
+    this.cameras.main.setBackgroundColor('#26395a');
+
+    // ---- Title + Gold display (v38b: gold title, brighter page bg) ----
     this.add
       .text(GAME_WIDTH / 2, HEADER_Y, '角色 / 皮肤 / 地图', {
-        fontSize: '24px',
+        fontSize: '26px',
         fontFamily: "'Segoe UI', Arial, sans-serif",
-        color: '#ffffff',
+        color: '#ffd700',
         fontStyle: 'bold',
         stroke: '#000000',
-        strokeThickness: 3,
+        strokeThickness: 4,
       })
       .setOrigin(0.5, 0)
       .setDepth(1);
@@ -112,38 +115,24 @@ export class MetaSelectScene extends Phaser.Scene {
     // ---- Build initial tab content ----
     this.buildCards();
 
-    // ---- Bottom buttons ----
-    this.backBtn = this.add
-      .text(GAME_WIDTH / 2 - 80, BOTTOM_BTN_Y, '[返回商店]', {
-        fontSize: '20px',
-        fontFamily: "'Segoe UI', Arial, sans-serif",
-        color: '#aaaaaa',
-        fontStyle: 'bold',
-        stroke: '#000000',
-        strokeThickness: 2,
-      })
-      .setOrigin(0.5)
-      .setDepth(1)
-      .setInteractive({ useHandCursor: true })
-      .on('pointerdown', () => this.goBack())
-      .on('pointerover', () => this.backBtn.setColor('#cccccc'))
-      .on('pointerout', () => this.backBtn.setColor('#aaaaaa'));
+    // ---- Bottom buttons (v38 GameButton) ----
+    new GameButton(this, GAME_WIDTH / 2 - 80, BOTTOM_BTN_Y, {
+      label: '返回商店',
+      variant: 'ghost',
+      width: 120,
+      height: 44,
+      fontSize: 18,
+      onClick: () => this.goBack(),
+    }).setDepth(1);
 
-    this.startBtn = this.add
-      .text(GAME_WIDTH / 2 + 80, BOTTOM_BTN_Y, '[开始游戏]', {
-        fontSize: '20px',
-        fontFamily: "'Segoe UI', Arial, sans-serif",
-        color: '#2ecc71',
-        fontStyle: 'bold',
-        stroke: '#000000',
-        strokeThickness: 2,
-      })
-      .setOrigin(0.5)
-      .setDepth(1)
-      .setInteractive({ useHandCursor: true })
-      .on('pointerdown', () => this.startGame())
-      .on('pointerover', () => this.startBtn.setColor('#55ff88'))
-      .on('pointerout', () => this.startBtn.setColor('#2ecc71'));
+    new GameButton(this, GAME_WIDTH / 2 + 80, BOTTOM_BTN_Y, {
+      label: '开始游戏',
+      variant: 'primary',
+      width: 120,
+      height: 44,
+      fontSize: 18,
+      onClick: () => this.startGame(),
+    }).setDepth(1);
 
     // Listen for gold changes
     const goldHandler = () => {
@@ -176,7 +165,7 @@ export class MetaSelectScene extends Phaser.Scene {
       .text(x + w / 2, y + TAB_H / 2, label, {
         fontSize: '16px',
         fontFamily: "'Segoe UI', Arial, sans-serif",
-        color: '#aaaaaa',
+        color: '#b8c4d4',
         fontStyle: 'bold',
         stroke: '#000000',
         strokeThickness: 2,
@@ -196,7 +185,7 @@ export class MetaSelectScene extends Phaser.Scene {
 
   private updateTabHighlights(): void {
     const active = '#ffffff';
-    const inactive = '#888888';
+    const inactive = '#9aa8b8';
     this.tabChar.setColor(this.activeTab === 'character' ? active : inactive);
     this.tabSkin.setColor(this.activeTab === 'skin' ? active : inactive);
     this.tabMap.setColor(this.activeTab === 'map' ? active : inactive);
@@ -253,14 +242,15 @@ export class MetaSelectScene extends Phaser.Scene {
   ): void {
     // Card background
     const cardBg = this.add.graphics().setDepth(3);
-    const bgColor = isSelected ? 0x2a4a3a : 0x2c3e50;
-    cardBg.fillStyle(bgColor, 0.9);
+    // v38b: brighter card bg so cards separate from the page; selected = gold
+    const bgColor = isSelected ? 0x2e6b4f : 0x3a5577;
+    cardBg.fillStyle(bgColor, 0.95);
     cardBg.fillRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     if (isSelected) {
-      cardBg.lineStyle(2, 0x2ecc71, 0.7);
+      cardBg.lineStyle(2.5, 0xffd700, 0.9);
       cardBg.strokeRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     } else {
-      cardBg.lineStyle(1, 0xffffff, 0.1);
+      cardBg.lineStyle(1.5, 0xffffff, 0.28);
       cardBg.strokeRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     }
 
@@ -281,12 +271,12 @@ export class MetaSelectScene extends Phaser.Scene {
       .setDepth(4);
     this.cardElements.push(nameText);
 
-    // Skill name + effect
+    // Skill name + effect (v38: 11px → 13px)
     const skillText = this.add
       .text(CARD_X + 54, cardY + 34, `${def.skillName}：${def.effectDesc}`, {
-        fontSize: '11px',
+        fontSize: '13px',
         fontFamily: "'Segoe UI', Arial, sans-serif",
-        color: '#aaaaaa',
+        color: '#b8c4d4',
       })
       .setDepth(4);
     this.cardElements.push(skillText);
@@ -358,14 +348,15 @@ export class MetaSelectScene extends Phaser.Scene {
   ): void {
     // Card background
     const cardBg = this.add.graphics().setDepth(3);
-    const bgColor = isSelected ? 0x2a4a3a : 0x2c3e50;
-    cardBg.fillStyle(bgColor, 0.9);
+    // v38b: brighter card bg so cards separate from the page; selected = gold
+    const bgColor = isSelected ? 0x2e6b4f : 0x3a5577;
+    cardBg.fillStyle(bgColor, 0.95);
     cardBg.fillRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     if (isSelected) {
-      cardBg.lineStyle(2, 0x2ecc71, 0.7);
+      cardBg.lineStyle(2.5, 0xffd700, 0.9);
       cardBg.strokeRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     } else {
-      cardBg.lineStyle(1, 0xffffff, 0.1);
+      cardBg.lineStyle(1.5, 0xffffff, 0.28);
       cardBg.strokeRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     }
 
@@ -461,14 +452,15 @@ export class MetaSelectScene extends Phaser.Scene {
   ): void {
     // Card background
     const cardBg = this.add.graphics().setDepth(3);
-    const bgColor = isSelected ? 0x2a4a3a : 0x2c3e50;
-    cardBg.fillStyle(bgColor, 0.9);
+    // v38b: brighter card bg so cards separate from the page; selected = gold
+    const bgColor = isSelected ? 0x2e6b4f : 0x3a5577;
+    cardBg.fillStyle(bgColor, 0.95);
     cardBg.fillRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     if (isSelected) {
-      cardBg.lineStyle(2, 0x2ecc71, 0.7);
+      cardBg.lineStyle(2.5, 0xffd700, 0.9);
       cardBg.strokeRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     } else {
-      cardBg.lineStyle(1, 0xffffff, 0.1);
+      cardBg.lineStyle(1.5, 0xffffff, 0.28);
       cardBg.strokeRoundedRect(CARD_X, cardY, CARD_W, CARD_H, 12);
     }
 
@@ -515,10 +507,10 @@ export class MetaSelectScene extends Phaser.Scene {
       const condText = scoreMet
         ? `分数达标! (${totalScore}/${def.unlock.score})`
         : `需 ${def.unlock.score} 分 或 💰${def.unlock.gold}`;
-      const condColor = scoreMet ? '#44ff44' : '#aaaaaa';
+      const condColor = scoreMet ? '#4dff6d' : '#b8c4d4';
       const condLabel = this.add
         .text(labelX, labelY, condText, {
-          fontSize: '11px',
+          fontSize: '13px',
           fontFamily: "'Segoe UI', Arial, sans-serif",
           color: condColor,
         })
@@ -556,104 +548,76 @@ export class MetaSelectScene extends Phaser.Scene {
     onUnlock: () => boolean,
     onSelect: () => void,
   ): void {
+    const btnW = 92;
+    const btnH = 32;
+    const fontSize = 14;
+
     if (isSelected) {
-      const selectedBtn = this.add
-        .text(btnX, btnY, '已选中', {
-          fontSize: '14px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#2ecc71',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4);
-      this.cardElements.push(selectedBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: '已选中',
+          variant: 'ghost',
+          width: btnW, height: btnH, fontSize,
+          disabled: true,
+        }).setDepth(4),
+      );
       return;
     }
 
     if (isUnlocked) {
-      const selectBtn = this.add
-        .text(btnX, btnY, '[选择]', {
-          fontSize: '14px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#3498db',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4)
-        .setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => {
-          onSelect();
-          this.buildCards();
-        })
-        .on('pointerover', () => selectBtn.setColor('#5dade2'))
-        .on('pointerout', () => selectBtn.setColor('#3498db'));
-      this.cardElements.push(selectBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: '选择',
+          variant: 'ghost',
+          width: btnW, height: btnH, fontSize,
+          onClick: () => {
+            onSelect();
+            this.buildCards();
+          },
+        }).setDepth(4),
+      );
       return;
     }
 
     // Not unlocked — check affordability
     if (cost === 0) {
-      const unlockBtn = this.add
-        .text(btnX, btnY, '[解锁]', {
-          fontSize: '14px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#ffd700',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4)
-        .setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => {
-          onUnlock();
-          this.buildCards();
-        })
-        .on('pointerover', () => unlockBtn.setColor('#ffec8b'))
-        .on('pointerout', () => unlockBtn.setColor('#ffd700'));
-      this.cardElements.push(unlockBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: '解锁',
+          variant: 'gold',
+          width: btnW, height: btnH, fontSize,
+          onClick: () => {
+            onUnlock();
+            this.buildCards();
+          },
+        }).setDepth(4),
+      );
       return;
     }
 
     const gold = this.goldSystem.getGold();
     if (gold >= cost) {
-      const unlockBtn = this.add
-        .text(btnX, btnY, `[解锁 💰${cost}]`, {
-          fontSize: '13px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#ffd700',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4)
-        .setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => {
-          onUnlock();
-          this.buildCards();
-        })
-        .on('pointerover', () => unlockBtn.setColor('#ffec8b'))
-        .on('pointerout', () => unlockBtn.setColor('#ffd700'));
-      this.cardElements.push(unlockBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: `解锁 💰${cost}`,
+          variant: 'gold',
+          width: btnW, height: btnH, fontSize: 13,
+          onClick: () => {
+            onUnlock();
+            this.buildCards();
+          },
+        }).setDepth(4),
+      );
     } else {
       const deficit = cost - gold;
-      const lockedBtn = this.add
-        .text(btnX, btnY, `还差 ${deficit}`, {
-          fontSize: '13px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#ff6666',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4);
-      this.cardElements.push(lockedBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: `还差 ${deficit}`,
+          variant: 'ghost',
+          width: btnW, height: btnH, fontSize: 13,
+          disabled: true,
+        }).setDepth(4),
+      );
     }
   }
 
@@ -670,41 +634,29 @@ export class MetaSelectScene extends Phaser.Scene {
     onSelect: () => void,
   ): void {
     if (isSelected) {
-      const selectedBtn = this.add
-        .text(btnX, btnY, '已选中', {
-          fontSize: '14px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#2ecc71',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4);
-      this.cardElements.push(selectedBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: '已选中',
+          variant: 'ghost',
+          width: 92, height: 32, fontSize: 14,
+          disabled: true,
+        }).setDepth(4),
+      );
       return;
     }
 
     if (isUnlocked) {
-      const selectBtn = this.add
-        .text(btnX, btnY, '[选择]', {
-          fontSize: '14px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#3498db',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4)
-        .setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => {
-          onSelect();
-          this.buildCards();
-        })
-        .on('pointerover', () => selectBtn.setColor('#5dade2'))
-        .on('pointerout', () => selectBtn.setColor('#3498db'));
-      this.cardElements.push(selectBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: '选择',
+          variant: 'ghost',
+          width: 92, height: 32, fontSize: 14,
+          onClick: () => {
+            onSelect();
+            this.buildCards();
+          },
+        }).setDepth(4),
+      );
       return;
     }
 
@@ -715,59 +667,39 @@ export class MetaSelectScene extends Phaser.Scene {
 
     if (scoreMet) {
       // Score threshold met — unlock without spending gold
-      const unlockBtn = this.add
-        .text(btnX, btnY, '[解锁(分数)]', {
-          fontSize: '12px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#44ff44',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4)
-        .setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => {
-          onUnlock();
-          this.buildCards();
-        })
-        .on('pointerover', () => unlockBtn.setColor('#88ff88'))
-        .on('pointerout', () => unlockBtn.setColor('#44ff44'));
-      this.cardElements.push(unlockBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: '解锁(分数)',
+          variant: 'gold',
+          width: 92, height: 32, fontSize: 13,
+          onClick: () => {
+            onUnlock();
+            this.buildCards();
+          },
+        }).setDepth(4),
+      );
     } else if (gold >= def.unlock.gold && def.unlock.gold > 0) {
-      const unlockBtn = this.add
-        .text(btnX, btnY, `[解锁 💰${def.unlock.gold}]`, {
-          fontSize: '12px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#ffd700',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4)
-        .setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => {
-          onUnlock();
-          this.buildCards();
-        })
-        .on('pointerover', () => unlockBtn.setColor('#ffec8b'))
-        .on('pointerout', () => unlockBtn.setColor('#ffd700'));
-      this.cardElements.push(unlockBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: `解锁 💰${def.unlock.gold}`,
+          variant: 'gold',
+          width: 92, height: 32, fontSize: 13,
+          onClick: () => {
+            onUnlock();
+            this.buildCards();
+          },
+        }).setDepth(4),
+      );
     } else {
       const deficit = `需分${def.unlock.score}或金${def.unlock.gold}`;
-      const lockedBtn = this.add
-        .text(btnX, btnY, deficit, {
-          fontSize: '10px',
-          fontFamily: "'Segoe UI', Arial, sans-serif",
-          color: '#ff6666',
-          fontStyle: 'bold',
-          stroke: '#000000',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5)
-        .setDepth(4);
-      this.cardElements.push(lockedBtn);
+      this.cardElements.push(
+        new GameButton(this, btnX, btnY, {
+          label: deficit,
+          variant: 'ghost',
+          width: 96, height: 32, fontSize: 12,
+          disabled: true,
+        }).setDepth(4),
+      );
     }
   }
 
@@ -787,7 +719,7 @@ export class MetaSelectScene extends Phaser.Scene {
 
   private goBack(): void {
     this.progressSystem.save();
-    this.scene.start('UpgradeScene', {
+    transitionTo(this, 'UpgradeScene', {
       goldSystem: this.goldSystem,
       progressSystem: this.progressSystem,
     });
@@ -795,7 +727,7 @@ export class MetaSelectScene extends Phaser.Scene {
 
   private startGame(): void {
     this.progressSystem.save();
-    this.scene.start('GameScene', {
+    transitionTo(this, 'GameScene', {
       goldSystem: this.goldSystem,
       progressSystem: this.progressSystem,
     });

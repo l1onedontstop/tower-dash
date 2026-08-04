@@ -14,6 +14,7 @@
 
 import Phaser from 'phaser';
 import { GAME_WIDTH, GAME_HEIGHT } from '../types';
+import { GameButton } from './GameButton';
 
 // ── Layout ──────────────────────────────────────────────────
 
@@ -46,17 +47,16 @@ export class GameOverPanel {
   private highScoreText: Phaser.GameObjects.Text;
   private detailTexts: Phaser.GameObjects.Text[] = [];
   private goldText: Phaser.GameObjects.Text;
-  private retryBtn: Phaser.GameObjects.Text;
-  private shopBtn: Phaser.GameObjects.Text;
+  private retryBtn: GameButton;
+  private shopBtn: GameButton;
   private gatesText: Phaser.GameObjects.Text;
 
   private onRetryCb: (() => void) | null = null;
   private onShopCb: (() => void) | null = null;
 
-  // Animated score counter
+  // Animated score counter (v38: tween proxy — unaffected by scene timeScale)
   private animTargetScore: number = 0;
-  private animCurrentScore: number = 0;
-  private animTimer: Phaser.Time.TimerEvent | null = null;
+  private animTween: Phaser.Tweens.Tween | null = null;
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
@@ -139,45 +139,33 @@ export class GameOverPanel {
       .setDepth(22)
       .setVisible(false);
 
-    // Retry button
-    this.retryBtn = scene.add
-      .text(0, 0, '[再来一次]', {
-        fontSize: '20px',
-        fontFamily: "'Segoe UI', Arial, sans-serif",
-        color: '#2ecc71',
-        fontStyle: 'bold',
-        stroke: '#000000',
-        strokeThickness: 3,
-      })
-      .setOrigin(0.5)
-      .setDepth(22)
-      .setVisible(false)
-      .setInteractive({ useHandCursor: true })
-      .on('pointerdown', () => {
+    // Retry button (v38: GameButton component)
+    this.retryBtn = new GameButton(scene, 0, 0, {
+      label: '再来一次',
+      variant: 'primary',
+      width: 140,
+      height: 48,
+      fontSize: 20,
+      onClick: () => {
         if (this.onRetryCb) this.onRetryCb();
-      })
-      .on('pointerover', () => this.retryBtn.setColor('#55ff88'))
-      .on('pointerout', () => this.retryBtn.setColor('#2ecc71'));
+      },
+    })
+      .setDepth(22)
+      .setVisible(false);
 
     // Shop button
-    this.shopBtn = scene.add
-      .text(0, 0, '[升级商店]', {
-        fontSize: '20px',
-        fontFamily: "'Segoe UI', Arial, sans-serif",
-        color: '#ffd700',
-        fontStyle: 'bold',
-        stroke: '#000000',
-        strokeThickness: 3,
-      })
-      .setOrigin(0.5)
-      .setDepth(22)
-      .setVisible(false)
-      .setInteractive({ useHandCursor: true })
-      .on('pointerdown', () => {
+    this.shopBtn = new GameButton(scene, 0, 0, {
+      label: '升级商店',
+      variant: 'gold',
+      width: 140,
+      height: 48,
+      fontSize: 20,
+      onClick: () => {
         if (this.onShopCb) this.onShopCb();
-      })
-      .on('pointerover', () => this.shopBtn.setColor('#ffec8b'))
-      .on('pointerout', () => this.shopBtn.setColor('#ffd700'));
+      },
+    })
+      .setDepth(22)
+      .setVisible(false);
   }
 
   // ================================================================
@@ -200,53 +188,90 @@ export class GameOverPanel {
     const panelY = GAME_HEIGHT / 2 - panelH / 2;
     const panelX = GAME_WIDTH / 2 - PANEL_W / 2;
 
-    // Draw panel bg
+    // Draw panel bg in LOCAL coords and position the Graphics at (panelX, panelY).
+    // (v38 fix: the entrance y-tween repositions the Graphics, so drawing at
+    // absolute coords double-offset the rectangle below the text content.)
     this.panel.clear();
+    this.panel.setPosition(panelX, panelY);
     this.panel.fillStyle(0x2c3e50, 0.97);
-    this.panel.fillRoundedRect(panelX, panelY, PANEL_W, panelH, 16);
+    this.panel.fillRoundedRect(0, 0, PANEL_W, panelH, 16);
     this.panel.lineStyle(2, 0xffd700, 0.3);
-    this.panel.strokeRoundedRect(panelX, panelY, PANEL_W, panelH, 16);
+    this.panel.strokeRoundedRect(0, 0, PANEL_W, panelH, 16);
     this.panel.setVisible(true);
 
     this.overlay.setVisible(true);
 
+    // ---- v38: staggered entrance choreography ----
+    // showGameOverUI restored timeScale to 1 before calling show(), so these
+    // tweens run at normal speed. Timeline (ms from show): overlay 0, panel
+    // +120, title +240, score count-up +340, detail rows +340.., gold +820,
+    // retry +920, shop +1080, retry pulse +1300.
+    const dur = 320;
+
+    // Overlay fade-in
+    this.overlay.setAlpha(0);
+    this.scene.tweens.add({ targets: this.overlay, alpha: 0.75, duration: 250, ease: 'Sine.easeOut' });
+
+    // Panel slide-up + fade-in
+    this.panel.setAlpha(0).setY(panelY + 30);
+    this.scene.tweens.add({
+      targets: this.panel,
+      alpha: 1,
+      y: panelY,
+      duration: dur,
+      ease: 'Back.easeOut',
+      delay: 120,
+    });
+
     // Title
     let y = panelY + 30;
-    this.titleText.setPosition(GAME_WIDTH / 2, y).setVisible(true);
+    this.titleText.setPosition(GAME_WIDTH / 2, y + 20).setVisible(true).setAlpha(0);
+    this.scene.tweens.add({
+      targets: this.titleText,
+      alpha: 1,
+      y: y,
+      duration: 220,
+      ease: 'Cubic.easeOut',
+      delay: 240,
+    });
     y += 36;
 
-    // Final score (with count-up animation)
+    // Final score (count-up starts after the title lands)
     this.animTargetScore = score;
-    this.animCurrentScore = 0;
-    this.scoreText.setText('0').setPosition(GAME_WIDTH / 2, y).setVisible(true);
-    this.startScoreAnimation();
+    this.scoreText.setText('0').setPosition(GAME_WIDTH / 2, y).setVisible(true).setAlpha(0);
+    this.scene.tweens.add({ targets: this.scoreText, alpha: 1, duration: 200, ease: 'Sine.easeOut', delay: 340 });
+    this.scene.time.delayedCall(340, () => this.startScoreAnimation());
     y += 36;
 
-    // High score
+    // High score + gates — soft fade late
     this.highScoreText
       .setText(`最高分: ${highScore}`)
       .setPosition(GAME_WIDTH / 2, y)
-      .setVisible(true);
+      .setVisible(true)
+      .setAlpha(0);
+    this.scene.tweens.add({ targets: this.highScoreText, alpha: 1, duration: 180, ease: 'Sine.easeOut', delay: 700 });
     y += 22;
 
-    // Gates passed
     this.gatesText
       .setText(`通过 ${gatesPassed} 道门`)
       .setPosition(GAME_WIDTH / 2, y)
-      .setVisible(true);
+      .setVisible(true)
+      .setAlpha(0);
+    this.scene.tweens.add({ targets: this.gatesText, alpha: 1, duration: 180, ease: 'Sine.easeOut', delay: 700 });
     y += 18;
 
     // ── Separator ──
     y += 4;
-    this.drawSeparator(panelX, y, PANEL_W);
+    this.drawSeparator(panelY, y, PANEL_W);
     y += 8;
 
-    // ── Detail lines (only non-zero) ──
+    // ── Detail lines (only non-zero) — staggered reveal ──
     this.cleanupDetailTexts();
     const leftX = panelX + PANEL_PAD + 10;
     const rightX = panelX + PANEL_W - PANEL_PAD - 10;
 
-    for (const entry of detailEntries) {
+    for (let i = 0; i < detailEntries.length; i++) {
+      const entry = detailEntries[i];
       const txt = this.scene.add
         .text(leftX, y, entry.label, {
           fontSize: '13px',
@@ -256,7 +281,8 @@ export class GameOverPanel {
           strokeThickness: 1,
         })
         .setDepth(22)
-        .setVisible(true);
+        .setVisible(true)
+        .setAlpha(0);
 
       const valTxt = this.scene.add
         .text(rightX, y, entry.value, {
@@ -269,36 +295,73 @@ export class GameOverPanel {
         })
         .setOrigin(1, 0)
         .setDepth(22)
-        .setVisible(true);
+        .setVisible(true)
+        .setAlpha(0);
 
       this.detailTexts.push(txt, valTxt);
+      this.scene.tweens.add({
+        targets: [txt, valTxt],
+        alpha: 1,
+        duration: 150,
+        ease: 'Sine.easeOut',
+        delay: 340 + 60 * (i + 1),
+      });
       y += LINE_H;
     }
 
     // ── Separator ──
     y += 2;
-    this.drawSeparator(panelX, y, PANEL_W);
+    this.drawSeparator(panelY, y, PANEL_W);
     y += 8;
 
-    // ── Gold earnings ──
+    // ── Gold earnings — pop ──
     this.goldText
       .setText(`💰 获得金币  +${goldEarned}`)
       .setPosition(GAME_WIDTH / 2, y)
-      .setVisible(true);
+      .setVisible(true)
+      .setAlpha(0)
+      .setScale(1.15);
+    this.scene.tweens.add({
+      targets: this.goldText,
+      alpha: 1,
+      scale: 1,
+      duration: 200,
+      ease: 'Back.easeOut',
+      delay: 820,
+    });
     y += 36;
 
-    // ── Action buttons ──
+    // ── Action buttons — pop in last ──
     const btnY = y;
-    this.retryBtn.setPosition(GAME_WIDTH / 2 - 80, btnY).setVisible(true);
-    this.shopBtn.setPosition(GAME_WIDTH / 2 + 80, btnY).setVisible(true);
-
-    // Pulse retry text
+    this.retryBtn.setPosition(GAME_WIDTH / 2 - 80, btnY).setVisible(true).setAlpha(0).setScale(0.8);
     this.scene.tweens.add({
       targets: this.retryBtn,
-      alpha: 0.4,
-      duration: 600,
-      yoyo: true,
-      repeat: -1,
+      alpha: 1,
+      scale: 1,
+      duration: 220,
+      ease: 'Back.easeOut',
+      delay: 920,
+    });
+    this.shopBtn.setPosition(GAME_WIDTH / 2 + 80, btnY).setVisible(true).setAlpha(0).setScale(0.8);
+    this.scene.tweens.add({
+      targets: this.shopBtn,
+      alpha: 1,
+      scale: 1,
+      duration: 220,
+      ease: 'Back.easeOut',
+      delay: 1080,
+    });
+
+    // Retry pulse — starts only after the buttons have landed
+    this.scene.time.delayedCall(1300, () => {
+      if (!this.retryBtn.visible) return;
+      this.scene.tweens.add({
+        targets: this.retryBtn,
+        alpha: 0.4,
+        duration: 600,
+        yoyo: true,
+        repeat: -1,
+      });
     });
   }
 
@@ -307,32 +370,30 @@ export class GameOverPanel {
   // ================================================================
 
   private startScoreAnimation(): void {
-    if (this.animTimer) this.animTimer.destroy();
-
-    const duration = 800; // ms
-    const startTime = this.scene.time.now;
-
-    this.animTimer = this.scene.time.addEvent({
-      delay: 16, // ~60fps
-      repeat: Math.ceil(duration / 16),
-      callback: () => {
-        const elapsed = this.scene.time.now - startTime;
-        const t = Math.min(1, elapsed / duration);
-        // Ease out cubic
-        const eased = 1 - Math.pow(1 - t, 3);
-        this.animCurrentScore = Math.round(this.animTargetScore * eased);
-        this.scoreText.setText(String(this.animCurrentScore));
-        if (t >= 1 && this.animTimer) {
-          this.animTimer.destroy();
-          this.animTimer = null;
-        }
+    if (this.animTween) {
+      this.animTween.destroy();
+      this.animTween = null;
+    }
+    // v38: tween a proxy object — TweenManager runs independent of the scene
+    // clock's timeScale, so the count-up can't be dragged out by slow-mo.
+    const proxy = { v: 0 };
+    this.animTween = this.scene.tweens.add({
+      targets: proxy,
+      v: this.animTargetScore,
+      duration: 700,
+      ease: 'Cubic.easeOut',
+      onUpdate: (tw: Phaser.Tweens.Tween) => {
+        this.scoreText.setText(String(Math.round((tw.targets[0] as { v: number }).v)));
       },
     });
   }
 
-  private drawSeparator(panelX: number, y: number, panelW: number): void {
+  private drawSeparator(panelY: number, absY: number, panelW: number): void {
+    // Panel Graphics is positioned at (panelX, panelY) with local coords — the
+    // separator line must be drawn relative to that origin.
+    const ly = absY - panelY;
     this.panel.lineStyle(1, 0xffffff, 0.15);
-    this.panel.lineBetween(panelX + 12, y, panelX + panelW - 12, y);
+    this.panel.lineBetween(12, ly, panelW - 12, ly);
   }
 
   // ================================================================
@@ -400,6 +461,19 @@ export class GameOverPanel {
     this.onShopCb = cb;
   }
 
+  /**
+   * v38b: true if the pointer is over either action button (retry / shop).
+   * GameScene's global pointerdown handler checks this so a tap on a button
+   * doesn't ALSO trigger a restart (the plugin-level handler fires for every
+   * tap, and the old instant scene.start used to mask the race).
+   */
+  isOverActionButton(pointer: Phaser.Input.Pointer): boolean {
+    return (
+      (this.retryBtn.visible && this.retryBtn.getBounds().contains(pointer.x, pointer.y)) ||
+      (this.shopBtn.visible && this.shopBtn.getBounds().contains(pointer.x, pointer.y))
+    );
+  }
+
   // ================================================================
   // Cleanup
   // ================================================================
@@ -417,13 +491,26 @@ export class GameOverPanel {
 
     this.cleanupDetailTexts();
 
-    if (this.animTimer) {
-      this.animTimer.destroy();
-      this.animTimer = null;
+    if (this.animTween) {
+      this.animTween.destroy();
+      this.animTween = null;
     }
 
-    this.scene.tweens.killTweensOf(this.retryBtn);
-    this.retryBtn.setAlpha(1);
+    // Reset everything the entrance choreography animated
+    this.scene.tweens.killTweensOf([
+      this.overlay, this.panel, this.titleText, this.scoreText,
+      this.highScoreText, this.gatesText, this.goldText,
+      this.retryBtn, this.shopBtn,
+    ]);
+    this.overlay.setAlpha(1);
+    this.panel.setAlpha(1);
+    this.titleText.setAlpha(1);
+    this.scoreText.setAlpha(1);
+    this.highScoreText.setAlpha(1);
+    this.gatesText.setAlpha(1);
+    this.goldText.setAlpha(1).setScale(1);
+    this.retryBtn.setAlpha(1).setScale(1);
+    this.shopBtn.setAlpha(1).setScale(1);
   }
 
   private cleanupDetailTexts(): void {
@@ -444,6 +531,6 @@ export class GameOverPanel {
     this.retryBtn.destroy();
     this.shopBtn.destroy();
     this.cleanupDetailTexts();
-    if (this.animTimer) this.animTimer.destroy();
+    if (this.animTween) this.animTween.destroy();
   }
 }

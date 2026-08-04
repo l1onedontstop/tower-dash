@@ -38,6 +38,8 @@ import {
   getStackRate,
   getSlotWindow,
   getCollectibleBoost,
+  TUTORIAL_GATE_COUNT,
+  TUTORIAL_WINDOW_NARROW,
 } from '../game/constants';
 import { COLORS, towerBlockColor } from '../visuals/Theme';
 import {
@@ -58,6 +60,7 @@ import { GameOverPanel, ScoreBreakdown } from '../ui/GameOverPanel';
 import { GoldSystem } from '../systems/gold/GoldSystem';
 import { ProgressSystem } from '../systems/progress/ProgressSystem';
 import { getStartingTower } from '../systems/progress/ProgressSystem';
+import { transitionTo, fadeIn } from '../ui/SceneTransitions';
 import { getSlotWindowBonus, getDashBurstBonus, getStackRateBonus, getCollectibleMult, getCharacterColors } from '../systems/progress/characters';
 import { getSkinColors } from '../systems/progress/skins';
 import { getMapPalette } from '../systems/progress/maps';
@@ -97,6 +100,7 @@ export class GameScene extends Phaser.Scene {
   private mountainFarGfx!: Phaser.GameObjects.Graphics;
   private mountainNearGfx!: Phaser.GameObjects.Graphics;
   private cloudGfx!: Phaser.GameObjects.Graphics;
+  private cloudNearGfx!: Phaser.GameObjects.Graphics;
 
   // ---- Texture-based visuals ----
   private roadTile!: Phaser.GameObjects.TileSprite;
@@ -114,6 +118,8 @@ export class GameScene extends Phaser.Scene {
 
   // ---- V3.2: Near-miss tracker (throttle "差一点!" to once per 1.5s) ----
   private lastNearMissTime: number = 0;
+  /** v3.8: throttle for the DASH_STACK auto-stop "release" hint. */
+  private lastDashStackHintTime: number = 0;
 
   // ---- HUD ----
   private hud!: Hud;
@@ -182,6 +188,38 @@ export class GameScene extends Phaser.Scene {
     return getSlotWindow(upgradeLevel) + getSlotWindowBonus(this.selectedCharId);
   }
 
+  /**
+   * Slot window for a freshly-spawned gate. Tightened on the 2nd and 3rd gates
+   * of the tutorial segment (polish #1) so a fresh run teaches the "can't hold
+   * forever" reflex. Gate 1 keeps the full window — GDD guarantees a brand-new
+   * player clears the first gate, so it must stay forgiving.
+   */
+  private slotWindowForGate(): number {
+    const base = this.effectiveSlotWindow(
+      this.progressSystem.getUpgradeLevel('slotWindow'),
+    );
+    // Gate index is 0-based: 1, 2 are the 2nd/3rd gates (heights 4/5).
+    if (
+      this.gateRhythm.gatesGenerated >= 1 &&
+      this.gateRhythm.gatesGenerated < TUTORIAL_GATE_COUNT
+    ) {
+      return Math.max(1, base - TUTORIAL_WINDOW_NARROW);
+    }
+    return base;
+  }
+
+  /** Slot window of the next (first unpassed) gate — for HUD/auto-stop/hints. */
+  private nextGateSlotWindow(): number {
+    for (const gate of this.gateManager.gates) {
+      if (!gate.passed) {
+        return gate.slotWindow ?? this.effectiveSlotWindow(
+          this.progressSystem.getUpgradeLevel('slotWindow'),
+        );
+      }
+    }
+    return this.effectiveSlotWindow(this.progressSystem.getUpgradeLevel('slotWindow'));
+  }
+
   /** Stack rate with character skill bonus applied. */
   private effectiveStackRate(upgradeLevel: number): number {
     return getStackRate(upgradeLevel) + getStackRateBonus(this.selectedCharId);
@@ -192,6 +230,9 @@ export class GameScene extends Phaser.Scene {
   // ================================================================
 
   create(data?: { goldSystem?: GoldSystem; progressSystem?: ProgressSystem }): void {
+    // v38: soft reveal when arriving via a scene transition (or first boot)
+    fadeIn(this);
+
     // ---- Init systems ----
     this.inputSystem = new InputSystem(this);
     this.scoreSystem = new ScoreSystem(this.game);
@@ -271,8 +312,11 @@ export class GameScene extends Phaser.Scene {
     this.createPlayerSprite();
 
     // ---- Input ----
-    this.input.on('pointerdown', (_pointer: Phaser.Input.Pointer) => {
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.gameOver) {
+        // v38b: taps on the panel's action buttons are consumed by them — don't
+        // also restart the run (the plugin-level handler fires for every tap).
+        if (this.gameOverPanel.isOverActionButton(pointer)) return;
         if (!this.restartAllowed) return;
         this.restartGame();
         return;
@@ -340,10 +384,13 @@ export class GameScene extends Phaser.Scene {
     // ---- Tutorial hints (GDD §3.4) ----
     this.tutorialHints = new TutorialHints(this);
 
+    // v38 E2: hint text moved below the tutorial line (was overlapping at 502)
+    // and hidden entirely during the first-session tutorial, which owns the
+    // teaching copy.
     this.hintText = this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 80, 'Hold to stack\nRelease to dash', {
+      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 130, '按住堆塔　松手冲刺', {
         fontSize: '20px',
-        color: '#888888',
+        color: '#aaaaaa',
         fontFamily: 'Arial, sans-serif',
         align: 'center',
       })
@@ -353,6 +400,7 @@ export class GameScene extends Phaser.Scene {
     // ---- V3: First-session tutorial check (GDD §3.2) ----
     if (!this.progressSystem.tutorialCompleted) {
       this.tutorialHints.startTutorial();
+      this.hintText.setVisible(false);
     }
 
     // ---- Game-over panel (GDD §3.3) ----
@@ -372,7 +420,8 @@ export class GameScene extends Phaser.Scene {
     // Generate textures with dimensions matching gameplay constants
     createTowerBlock(this, TOWER_LAYER_WIDTH, TOWER_LAYER_HEIGHT);
     createPlayerTexture(this, PLAYER_WIDTH, PLAYER_HEIGHT);
-    createRoadTile(this);
+    // v38: road color baked into the tile texture (keyed per color)
+    createRoadTile(this, this.selectedMapPalette.road);
     createParticleDot(this);
     createParticleShard(this);
     createCollectibleSmall(this, COLLECTIBLE_SIZE);
@@ -417,9 +466,47 @@ export class GameScene extends Phaser.Scene {
     this.mountainNearGfx = this.add.graphics().setDepth(-0.5);
     this.drawMountainRange(this.mountainNearGfx, pal.nearMountain, 0.45, ROAD_Y + 40, 60, 120, 7);
 
-    // Clouds — small rounds at alpha 0.3 (uses map palette cloud tint)
+    // Clouds — far layer at alpha 0.3 (uses map palette cloud tint)
     this.cloudGfx = this.add.graphics().setDepth(-0.3);
     this.drawClouds(this.cloudGfx, pal.cloud);
+
+    // v38 E4: sun glow ball — fills the empty mid-sky, gentle ±4px breathing.
+    // Anchor the graphics at the sun's position and draw circles at local (0,0)
+    // so the y-tween only bobs the sun 150↔154 — NOT the whole graphics 0↔154
+    // (that bug made the sun drift down into the game-over panel area).
+    const sun = this.add.graphics().setDepth(-0.9);
+    sun.setPosition(300, 150);
+    sun.fillStyle(0xfff6d5, 0.9);
+    sun.fillCircle(0, 0, 28);
+    sun.fillStyle(0xfff6d5, 0.35);
+    sun.fillCircle(0, 0, 48);
+    this.tweens.add({
+      targets: sun,
+      y: 154,
+      duration: 2000,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    // v38 E4: second cloud layer lower in the sky (fills the lower mid-screen),
+    // slightly larger and faster parallax than the far layer.
+    this.cloudNearGfx = this.add.graphics().setDepth(-0.15);
+    this.drawClouds(this.cloudNearGfx, pal.cloud, 150);
+
+    // v38 B.4: horizon light band — a soft white haze just above the road that
+    // separates the sky/mountains edge and adds atmospheric depth. Drawn above
+    // both mountain layers so it hazes their bases.
+    const horizon = this.add.graphics().setDepth(-0.45);
+    const bandH = 60;
+    const strips = 8;
+    for (let i = 0; i < strips; i++) {
+      const t = i / strips;
+      horizon.fillStyle(0xffffff, 0.12 * (1 - t));
+      horizon.fillRect(0, ROAD_Y - bandH + i * (bandH / strips), GAME_WIDTH, bandH / strips + 1);
+    }
+    horizon.lineStyle(2, 0xffffff, 0.2);
+    horizon.lineBetween(0, ROAD_Y, GAME_WIDTH, ROAD_Y);
   }
 
   private drawMountainRange(
@@ -475,10 +562,14 @@ export class GameScene extends Phaser.Scene {
     gfx.fillPath();
   }
 
-  private drawClouds(gfx: Phaser.GameObjects.Graphics, tintColor?: number): void {
+  private drawClouds(
+    gfx: Phaser.GameObjects.Graphics,
+    tintColor?: number,
+    yOffset = 0,
+  ): void {
     gfx.clear();
     const cloudColor = tintColor ?? COLORS.BG_CLOUD;
-    gfx.fillStyle(cloudColor, 0.35);
+    gfx.fillStyle(cloudColor, yOffset ? 0.4 : 0.35);
 
     // Fixed cloud positions — each cloud is 2-3 flat overlapping ellipses
     const clouds = [
@@ -493,12 +584,13 @@ export class GameScene extends Phaser.Scene {
     ];
 
     for (const c of clouds) {
+      const cy = c.y + yOffset;
       // Main body: wide flat ellipse
-      gfx.fillEllipse(c.x, c.y, c.rw * 2, c.rh * 2);
+      gfx.fillEllipse(c.x, cy, c.rw * 2, c.rh * 2);
       // Left lobe
-      gfx.fillEllipse(c.x - c.rw * 0.55, c.y + c.rh * 0.2, c.rw * 1.3, c.rh * 1.6);
+      gfx.fillEllipse(c.x - c.rw * 0.55, cy + c.rh * 0.2, c.rw * 1.3, c.rh * 1.6);
       // Right lobe
-      gfx.fillEllipse(c.x + c.rw * 0.5, c.y + c.rh * 0.1, c.rw * 1.2, c.rh * 1.5);
+      gfx.fillEllipse(c.x + c.rw * 0.5, cy + c.rh * 0.1, c.rw * 1.2, c.rh * 1.5);
     }
   }
 
@@ -513,15 +605,22 @@ export class GameScene extends Phaser.Scene {
 
     // Clouds: subtle drift (*0.15)
     this.cloudGfx.setX(-(distPx * 0.15) % GAME_WIDTH);
+
+    // v38 E4: lower cloud layer drifts a bit faster (*0.35)
+    this.cloudNearGfx.setX(-(distPx * 0.35) % GAME_WIDTH);
   }
 
   private createRoad(): void {
     this.roadTile = this.add
-      .tileSprite(0, ROAD_Y, GAME_WIDTH, GAME_HEIGHT - ROAD_Y, 'tex_road_tile')
+      .tileSprite(
+        0,
+        ROAD_Y,
+        GAME_WIDTH,
+        GAME_HEIGHT - ROAD_Y,
+        `tex_road_tile_${this.selectedMapPalette.road.toString(16).padStart(6, '0')}`,
+      )
       .setOrigin(0, 0)
       .setDepth(0);
-    // V3.4: Tint road to match map palette
-    this.roadTile.setTint(this.selectedMapPalette.road);
   }
 
   private createPlayerSprite(): void {
@@ -558,7 +657,7 @@ export class GameScene extends Phaser.Scene {
     for (const gate of this.gateManager.gates) {
       if (!gate.passed) { nextGateH = gate.requiredHeight; break; }
     }
-    const slotWin = this.effectiveSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow'));
+    const slotWin = this.nextGateSlotWindow();
     this.player.setNextGateSlot(nextGateH, slotWin);
     this.slotIndicator.update(nextGateH, slotWin, this.player.towerHeight);
 
@@ -577,6 +676,17 @@ export class GameScene extends Phaser.Scene {
 
     // 1. Update player state machine (uses dynamic maxTower/stackRate set above)
     this.player.update(dt);
+
+    // ---- v3.8: DASH_STACK auto-stop hint (polish #2) — when the safety
+    // ceiling blocks further stacking, tell the player to release instead of
+    // silently cruising in the window. Throttled like the near-miss hint.
+    if (this.player.dashStackBlocked) {
+      const now = this.time.now;
+      if (now - this.lastDashStackHintTime > 1200) {
+        this.lastDashStackHintTime = now;
+        this.showFloatingText('堆叠到顶，松手!', PLAYER_SCREEN_X, GROUND_Y - 50, '#88ffaa');
+      }
+    }
 
     // v3.5: Movement speed ramps up with distance (difficulty from speed, not
     // from cramped gates). Ramps only after 150u, max +50% at distance 400+.
@@ -667,7 +777,6 @@ export class GameScene extends Phaser.Scene {
 
     // V3 upgrade levels
     const towerBonusLv = this.progressSystem.getUpgradeLevel('maxTowerBonus');
-    const perfWinLv = this.progressSystem.getUpgradeLevel('perfectWindow');
     const stackLv = this.progressSystem.getUpgradeLevel('stackSpeed');
     const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
 
@@ -676,7 +785,8 @@ export class GameScene extends Phaser.Scene {
     while (this.nextGateSpawnDist <= maxGenDist) {
       // ---- V3.2: Compute per-gate constraints with slot window ----
       const maxTower = getMaxTower(this.nextGateSpawnDist, towerBonusLv);
-      const slotWindow = this.effectiveSlotWindow(perfWinLv);
+      // v3.8: per-gate window (tutorial-tightened during the first 3 gates).
+      const slotWindow = this.slotWindowForGate();
       const stackRate = this.effectiveStackRate(stackLv);
 
       const spacing = GateManager.getSpacingForDistance(this.nextGateSpawnDist);
@@ -700,6 +810,7 @@ export class GameScene extends Phaser.Scene {
         worldX: newGateScreenX,
         requiredHeight: gateHeight,
         passed: false,
+        slotWindow,
       });
 
       const prevGateScreenX =
@@ -741,15 +852,17 @@ export class GameScene extends Phaser.Scene {
   // ================================================================
 
   private checkGatePassage(playerRightEdge: number): void {
-    // V3.2: Dynamic slot window + V3.4 character bonus
-    const perfWinLv = this.progressSystem.getUpgradeLevel('perfectWindow');
-    const slotWindow = this.effectiveSlotWindow(perfWinLv);
-
     for (const gate of this.gateManager.gates) {
       if (gate.passed) continue;
       if (gate.worldX > playerRightEdge) continue;
 
       gate.passed = true;
+
+      // V3.2: Per-gate slot window — stored at spawn so the tutorial gates use
+      // their tightened window (v3.8) + V3.4 character bonus.
+      const slotWindow =
+        gate.slotWindow ??
+        this.effectiveSlotWindow(this.progressSystem.getUpgradeLevel('slotWindow'));
 
       const tower = this.player.towerHeight;
       const required = gate.requiredHeight;
@@ -801,25 +914,20 @@ export class GameScene extends Phaser.Scene {
         this.statsMaxCombo = Math.max(this.statsMaxCombo, this.player.combo);
         this.statsComboScore += comboBonus;
 
-        // Juice: hit-stop 0.15s
-        Juice.hitStop(this, 150);
-        // Juice: screen shake
-        Juice.screenShake(this, 4, 100);
-        // Juice: particle burst at gate position
-        Juice.particleBurst(this, gate.worldX, GROUND_Y - gate.requiredHeight * TOWER_LAYER_HEIGHT, COLORS.PERFECT_GOLD, 20);
+        // v38: shorter world-only hit-stop — the celebration fires on REAL time
+        // after the freeze+ramp (90ms freeze + 80ms ramp ≈ 175ms), so the
+        // "PERFECT!" burst / flash / zoom is never frozen by the frame-stop.
+        Juice.hitStop(this, 90);
+        Juice.screenShake(this, 3, 80);
+        const burstX = gate.worldX;
+        const burstY = GROUND_Y - gate.requiredHeight * TOWER_LAYER_HEIGHT;
+        window.setTimeout(
+          () => this.celebratePerfect(burstX, burstY, this.player.combo),
+          175,
+        );
 
         // Pitch rises with success
         this.audioSystem.playSfx(SFX.GATE_PERFECT, { rate: 1.2 });
-
-        this.showFloatingText('PERFECT!', PLAYER_SCREEN_X, GROUND_Y - 60, '#ffdd00');
-        if (this.player.combo > 1) {
-          this.showFloatingText(
-            `Combo x${this.player.combo}`,
-            PLAYER_SCREEN_X,
-            GROUND_Y - 90,
-            '#ff8800',
-          );
-        }
 
         // Spawn combo collectible with collectible boost
         const boostLv = this.progressSystem.getUpgradeLevel('collectibleBoost');
@@ -852,6 +960,59 @@ export class GameScene extends Phaser.Scene {
       }
 
       break;
+    }
+  }
+
+  /**
+   * v38: the full perfect-pass celebration. Runs at normal game speed (fired
+   * from a real-time timeout after the hit-stop), so nothing is frame-frozen:
+   * big gold burst + white flashes + chunks, a gold screen flash, a camera
+   * zoom punch, and an expanding shockwave ring.
+   */
+  private celebratePerfect(x: number, y: number, combo: number): void {
+    if (!this.scene.isActive()) return;
+
+    Juice.perfectBurst(this, x, y);
+
+    // Gold screen flash (v38b: toned down — was 0.55, too blinding)
+    const flash = this.add
+      .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xffd700, 0.35)
+      .setDepth(999);
+    this.tweens.add({
+      targets: flash,
+      alpha: 0,
+      duration: 250,
+      ease: 'Sine.easeOut',
+      onComplete: () => flash.destroy(),
+    });
+
+    // Slight camera zoom punch (reset first so rapid perfects don't stack)
+    this.tweens.killTweensOf(this.cameras.main);
+    this.cameras.main.zoom = 1;
+    this.cameras.main.zoomTo(1.05, 180, 'Sine.easeOut');
+    this.time.delayedCall(180, () => this.cameras.main.zoomTo(1, 240, 'Sine.easeInOut'));
+
+    // Expanding shockwave ring
+    const proxy = { r: 6, a: 1 };
+    const ring = this.add.graphics().setDepth(999);
+    const drawRing = () => {
+      ring.clear();
+      ring.lineStyle(4, 0xffd700, Math.max(0, proxy.a));
+      ring.strokeCircle(x, y, proxy.r);
+    };
+    this.tweens.add({
+      targets: proxy,
+      r: 70,
+      a: 0,
+      duration: 350,
+      ease: 'Quart.easeOut',
+      onUpdate: drawRing,
+      onComplete: () => ring.destroy(),
+    });
+
+    this.showFloatingText('PERFECT!', PLAYER_SCREEN_X, GROUND_Y - 60, '#ffdd00');
+    if (combo > 1) {
+      this.showFloatingText(`Combo x${combo}`, PLAYER_SCREEN_X, GROUND_Y - 90, '#ff8800');
     }
   }
 
@@ -997,7 +1158,10 @@ export class GameScene extends Phaser.Scene {
     });
 
     // ---- Show V3 game-over panel with breakdown ----
-    this.showGameOverUI();
+    // v38: delay on REAL time so the slow-mo crash particles get ~600ms of
+    // drama before the panel interrupts them. showGameOverUI restores
+    // timeScale first so the entrance choreography runs at normal speed.
+    window.setTimeout(() => this.showGameOverUI(), 600);
 
     // Enable restart after real-time delay (unaffected by timeScale)
     window.setTimeout(() => {
@@ -1022,6 +1186,8 @@ export class GameScene extends Phaser.Scene {
     if (this.tutorialHints.isTutorialActive) {
       this.progressSystem.tutorialCompleted = true;
       this.tutorialHints.completeTutorial();
+      // v38 E2: bring back the gameplay hint now that the tutorial is done
+      this.hintText.setVisible(true);
     }
 
     this.player.reset();
@@ -1514,6 +1680,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   private showGameOverUI(): void {
+    // v38: restore normal time before the panel entrance — the crash slow-mo
+    // (timeScale 0.15) would otherwise drag every entrance tween to ~1/7 speed.
+    if (this.slowMoRestore) {
+      this.slowMoRestore();
+      this.slowMoRestore = null;
+    }
+    this.time.timeScale = 1;
+
     const score = this.scoreSystem.getScore();
     const highScore = this.scoreSystem.getHighScore();
 
@@ -1595,7 +1769,7 @@ export class GameScene extends Phaser.Scene {
       maxTower: this.player.maxTower,
       playerState: this.player.state,
       gateSpacing: gateSpacingPx,
-      slotWindow: this.effectiveSlotWindow(this.progressSystem.getUpgradeLevel('perfectWindow')),
+      slotWindow: this.nextGateSlotWindow(),
     };
 
     this.tutorialHints.update(ctx);
@@ -1665,7 +1839,8 @@ export class GameScene extends Phaser.Scene {
     // Save progress before switching scenes
     this.progressSystem.save();
 
-    this.scene.start('UpgradeScene', {
+    // v38: 150ms camera fade instead of an instant hard cut
+    transitionTo(this, 'UpgradeScene', {
       goldSystem: this.goldSystem,
       progressSystem: this.progressSystem,
     });

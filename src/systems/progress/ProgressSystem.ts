@@ -16,7 +16,7 @@ const VERSION = 1;
 export interface UpgradeLevels {
   stackSpeed: number; // 1–25
   startingTower: number; // 1–25
-  perfectWindow: number; // 1–25
+  slotWindow: number; // 1–25
   maxTowerBonus: number; // 1–25
   collectibleBoost: number; // 1–25
 }
@@ -43,10 +43,24 @@ export interface PlayerProgress {
 const DEFAULT_UPGRADES: UpgradeLevels = {
   stackSpeed: 1,
   startingTower: 1,
-  perfectWindow: 1,
+  slotWindow: 1,
   maxTowerBonus: 1,
   collectibleBoost: 1,
 };
+
+/**
+ * Migrate saved upgrade levels across key renames.
+ * v3.8: 'perfectWindow' renamed to 'slotWindow' — the upgrade drives
+ * getSlotWindow() (the pass window), never the constant perfect sub-window.
+ */
+function migrateUpgrades(saved: Record<string, number>): UpgradeLevels {
+  const merged: Record<string, number> = { ...DEFAULT_UPGRADES, ...saved };
+  if (saved.slotWindow === undefined && saved.perfectWindow !== undefined) {
+    merged.slotWindow = saved.perfectWindow;
+  }
+  delete merged.perfectWindow;
+  return merged as unknown as UpgradeLevels;
+}
 
 const DEFAULT_PROGRESS: PlayerProgress = {
   version: VERSION,
@@ -81,15 +95,6 @@ export function getStackSpeedRate(level: number): number {
  */
 export function getStartingTower(level: number): number {
   return 1 + Math.floor((level - 1) * 0.5);
-}
-
-/**
- * Perfect-pass tolerance window in layers.
- * Base 2 layers, +0.2 per level (floored).
- * A gate is "perfect" when towerHeight ∈ [gateHeight, gateHeight + window].
- */
-export function getPerfectWindow(level: number): number {
-  return 2 + Math.floor((level - 1) * 0.2);
 }
 
 /**
@@ -156,10 +161,9 @@ export class ProgressSystem {
           return {
             ...DEFAULT_PROGRESS,
             gold: parsed.gold ?? DEFAULT_PROGRESS.gold,
-            upgrades: {
-              ...DEFAULT_UPGRADES,
-              ...parsed.upgrades,
-            },
+            upgrades: migrateUpgrades(
+              parsed.upgrades as unknown as Record<string, number>,
+            ),
             tutorialCompleted:
               parsed.tutorialCompleted ?? DEFAULT_PROGRESS.tutorialCompleted,
             totalGamesPlayed:

@@ -56,16 +56,17 @@ export function createTowerBlock(
 ): string {
   const key = 'tex_tower_block';
   return generate(scene, key, width, height, (gfx) => {
-    // Fill
-    gfx.fillStyle(COLORS.TOWER_BASE, 1);
+    // v38: fill is white so runtime tint reproduces the palette color exactly.
+    // The old teal fill × tint multiplied down to near-black (#0c4c69).
+    gfx.fillStyle(0xffffff, 1);
     gfx.fillRoundedRect(0, 0, width, height, 4);
 
-    // Outline
+    // Outline (dark — × tint ≈ near-black thin edge, keeps the block shape)
     gfx.lineStyle(2, COLORS.TOWER_OUTLINE, 1);
     gfx.strokeRoundedRect(1, 1, width - 2, height - 2, 4);
 
     // Top-edge highlight
-    gfx.lineStyle(1, 0xffffff, 0.35);
+    gfx.lineStyle(1, 0xffffff, 0.5);
     gfx.lineBetween(4, 3, width - 4, 3);
   });
 }
@@ -169,30 +170,35 @@ export function createPlayerTexture(
   return generate(scene, key, width, height, (gfx) => {
     const cx = width / 2;
 
+    // v38: grayscale silhouette baked in — the sprite is tinted with the
+    // selected character's color at runtime, so a white/grayscale texture
+    // reproduces that color exactly (the old blue texture × tint darkened).
+    // Relative contrast (body vs outline vs pupils) survives the tint.
+
     // Body (rounded rect)
     const bodyW = width * 0.7;
     const bodyH = height * 0.55;
     const bodyX = cx - bodyW / 2;
     const bodyY = height * 0.4;
-    gfx.fillStyle(COLORS.PLAYER_BODY, 1);
+    gfx.fillStyle(0xffffff, 1);
     gfx.fillRoundedRect(bodyX, bodyY, bodyW, bodyH, 4);
 
-    // Body outline
-    gfx.lineStyle(1.5, COLORS.PLAYER_ACCENT, 1);
+    // Body outline (mid-gray — under tint becomes a darker edge)
+    gfx.lineStyle(1.5, 0xb0b0b0, 1);
     gfx.strokeRoundedRect(bodyX, bodyY, bodyW, bodyH, 4);
 
     // Head (circle)
     const headR = width * 0.22;
-    gfx.fillStyle(COLORS.PLAYER_BODY, 1);
+    gfx.fillStyle(0xffffff, 1);
     gfx.fillCircle(cx, headR + 2, headR);
-    gfx.lineStyle(1.5, COLORS.PLAYER_ACCENT, 1);
+    gfx.lineStyle(1.5, 0xb0b0b0, 1);
     gfx.strokeCircle(cx, headR + 2, headR);
 
-    // Eyes (two small dots)
-    gfx.fillStyle(0xffffff, 1);
+    // Eyes (white with gray pupils — contrast reads through the tint)
+    gfx.fillStyle(0xe8e8e8, 1);
     gfx.fillCircle(cx - 4, headR, 3);
     gfx.fillCircle(cx + 4, headR, 3);
-    gfx.fillStyle(COLORS.PLAYER_ACCENT, 1);
+    gfx.fillStyle(0x808080, 1);
     gfx.fillCircle(cx - 4, headR, 1.5);
     gfx.fillCircle(cx + 4, headR, 1.5);
 
@@ -200,7 +206,7 @@ export function createPlayerTexture(
     const legW = bodyW * 0.3;
     const legH = height * 0.15;
     const legY = bodyY + bodyH;
-    gfx.fillStyle(COLORS.PLAYER_ACCENT, 1);
+    gfx.fillStyle(0xcccccc, 1);
     gfx.fillRect(cx - legW - 2, legY, legW, legH);
     gfx.fillRect(cx + 2, legY, legW, legH);
   });
@@ -219,29 +225,33 @@ export function createPlayerTexture(
  */
 export function createRoadTile(
   scene: Phaser.Scene,
+  roadColor: number = COLORS.ROAD_SURFACE,
   width = 64,
   height = 64,
 ): string {
-  const key = 'tex_road_tile';
+  // v38: the road color is baked into the texture (keyed by color so switching
+  // maps generates the right tile), and the runtime setTint is removed — the
+  // old palette tint × texture multiply darkened the road to near-black.
+  const key = `tex_road_tile_${roadColor.toString(16).padStart(6, '0')}`;
   return generate(scene, key, width, height, (gfx) => {
     // Road surface
-    gfx.fillStyle(COLORS.ROAD_SURFACE, 1);
+    gfx.fillStyle(roadColor, 1);
     gfx.fillRect(0, 0, width, height);
 
     // Center lane dashes
     const laneY = height / 2;
     const dashW = width * 0.35;
     const dashH = 3;
-    gfx.fillStyle(COLORS.ROAD_LANE, 0.7);
+    gfx.fillStyle(COLORS.ROAD_LANE, 0.85);
     gfx.fillRect((width - dashW) / 2, laneY - dashH / 2, dashW, dashH);
 
     // Edge lines
-    gfx.fillStyle(COLORS.ROAD_LANE, 0.4);
+    gfx.fillStyle(COLORS.ROAD_LANE, 0.5);
     gfx.fillRect(0, 4, width, 1.5);
     gfx.fillRect(0, height - 5, width, 1.5);
 
     // Subtle road texture (horizontal grain)
-    gfx.fillStyle(0xffffff, 0.03);
+    gfx.fillStyle(0xffffff, 0.04);
     for (let y = 8; y < height - 8; y += 8) {
       gfx.fillRect(0, y, width, 1);
     }
@@ -264,7 +274,8 @@ export function createParticleDot(
   scene: Phaser.Scene,
   size = 4,
 ): string {
-  const key = 'tex_particle_dot';
+  // v38: key by size so a bigger particle (perfect burst) renders a bigger dot
+  const key = `tex_particle_dot_${size}`;
   return generate(scene, key, size, size, (gfx) => {
     gfx.fillStyle(0xffffff, 1);
     gfx.fillCircle(size / 2, size / 2, size / 2);
@@ -282,7 +293,8 @@ export function createParticleShard(
   scene: Phaser.Scene,
   size = 6,
 ): string {
-  const key = 'tex_particle_shard';
+  // v38: key by size so a bigger chunk (perfect burst) renders a bigger shard
+  const key = `tex_particle_shard_${size}`;
   return generate(scene, key, size, size, (gfx) => {
     gfx.fillStyle(0xffffff, 1);
     // Draw a small irregular quad — looks like a shard

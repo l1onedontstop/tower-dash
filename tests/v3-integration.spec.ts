@@ -104,7 +104,7 @@ test.describe('Tower Dash — V3 Full Integration', () => {
         upgrades: {
           stackSpeed: 5,
           startingTower: 3,
-          perfectWindow: 1,
+          slotWindow: 1,
           maxTowerBonus: 1,
           collectibleBoost: 1,
         },
@@ -142,7 +142,7 @@ test.describe('Tower Dash — V3 Full Integration', () => {
         upgrades: {
           stackSpeed: 1,
           startingTower: 1,
-          perfectWindow: 1,
+          slotWindow: 1,
           maxTowerBonus: 1,
           collectibleBoost: 1,
         },
@@ -185,7 +185,7 @@ test.describe('Tower Dash — V3 Full Integration', () => {
         upgrades: {
           stackSpeed: 1,
           startingTower: 1,
-          perfectWindow: 1,
+          slotWindow: 1,
           maxTowerBonus: 1,
           collectibleBoost: 1,
         },
@@ -254,7 +254,7 @@ test.describe('Tower Dash — V3 Full Integration', () => {
         upgrades: {
           stackSpeed: 1,
           startingTower: 1,
-          perfectWindow: 1,
+          slotWindow: 1,
           maxTowerBonus: 1,
           collectibleBoost: 1,
         },
@@ -292,7 +292,7 @@ test.describe('Tower Dash — V3 Full Integration', () => {
         upgrades: {
           stackSpeed: 1,
           startingTower: 1,
-          perfectWindow: 1,
+          slotWindow: 1,
           maxTowerBonus: 1,
           collectibleBoost: 1,
         },
@@ -353,7 +353,7 @@ test.describe('Tower Dash — V3 Full Integration', () => {
         upgrades: {
           stackSpeed: 1,
           startingTower: 1,
-          perfectWindow: 1,
+          slotWindow: 1,
           maxTowerBonus: 1,
           collectibleBoost: 1,
         },

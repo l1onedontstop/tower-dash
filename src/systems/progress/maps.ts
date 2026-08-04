@@ -63,12 +63,16 @@ export const MAP_DEFS: Record<MapId, MapDef> = {
     cost: 0,
     unlock: { gold: 0, score: 0 },
     palette: {
-      skyTop: 0x667eea, // purple-blue
-      skyBottom: 0x764ba2, // deep purple
-      farMountain: 0x5b4a8f,
-      nearMountain: 0x4a3f7a,
+      // v38: brightened ~25% (v' = v + (255-v)*0.25) — the tint×texture
+      // multiply fix already removed the extra darkening; these pull the
+      // palette back to hypercasual bright. nearMountain stays darker than
+      // farMountain for depth.
+      skyTop: 0x8c9eef, // purple-blue, brighter
+      skyBottom: 0x9878b9, // deep purple, brighter
+      farMountain: 0x8477ab,
+      nearMountain: 0x776f9b,
       cloud: 0xffffff,
-      road: 0x34495e, // dark slate
+      road: 0x526476, // slate, +15% (road stays darker than sky)
     },
   },
   sunset: {
@@ -77,12 +81,13 @@ export const MAP_DEFS: Record<MapId, MapDef> = {
     cost: 600,
     unlock: { gold: 600, score: 5000 },
     palette: {
-      skyTop: 0xf97316, // orange
-      skyBottom: 0xa855f7, // purple
-      farMountain: 0x7c3aed,
-      nearMountain: 0x6d28d9,
+      // v38: brightened ~20% (v' = v + (255-v)*0.20)
+      skyTop: 0xfa8f45, // orange, brighter
+      skyBottom: 0xb977f9, // purple, brighter
+      farMountain: 0x9661f1,
+      nearMountain: 0x8a53e1,
       cloud: 0xfed7aa, // warm peach
-      road: 0x44403c, // warm dark
+      road: 0x605d59, // warm dark, +15%
     },
   },
   midnight: {

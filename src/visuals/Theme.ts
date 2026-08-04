@@ -202,18 +202,29 @@ export function towerBlockColor(layerIndex: number, totalLayers: number, startCo
   const end = endColor ?? COLORS.TOWER_TOP;
   if (totalLayers <= 1) return start;
   const t = layerIndex / (totalLayers - 1);
-  return Phaser.Display.Color.Interpolate.ColorWithColor(
-    new Phaser.Display.Color(
-      ((start >> 16) & 0xff),
-      ((start >> 8) & 0xff),
-      (start & 0xff),
-    ),
-    new Phaser.Display.Color(
-      ((end >> 16) & 0xff),
-      ((end >> 8) & 0xff),
-      (end & 0xff),
-    ),
-    1,
-    t,
-  ).color;
+
+  // v38: interpolate in HSV instead of RGB. RGB-linear teal→coral passes
+  // through muddy gray (mid-point ≈ #94a5a0). In HSV the hue takes the short
+  // warm path (teal→green→gold→orange→coral) at full saturation — no gray,
+  // and it works for every skin's start/end colors automatically.
+  const c1 = new Phaser.Display.Color(
+    ((start >> 16) & 0xff),
+    ((start >> 8) & 0xff),
+    (start & 0xff),
+  );
+  const c2 = new Phaser.Display.Color(
+    ((end >> 16) & 0xff),
+    ((end >> 8) & 0xff),
+    (end & 0xff),
+  );
+  let dh = (c2.h - c1.h) % 1;
+  if (dh > 0.5) dh -= 1;
+  if (dh < -0.5) dh += 1;
+  const out = new Phaser.Display.Color();
+  out.setFromHSV(
+    (c1.h + dh * t + 1) % 1,
+    c1.s + (c2.s - c1.s) * t,
+    c1.v + (c2.v - c1.v) * t,
+  );
+  return out.color;
 }

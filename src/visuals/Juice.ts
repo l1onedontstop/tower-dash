@@ -14,7 +14,7 @@
 // ============================================================
 
 import { COLORS, FONTS } from './Theme';
-import { createParticleDot } from './TextureFactory';
+import { createParticleDot, createParticleShard } from './TextureFactory';
 
 // ─────────────────────────────────────────────────────────────
 // 1. Screen Shake
@@ -109,6 +109,72 @@ export function particleBurst(
   // Cleanup after the last particle fades
   scene.time.delayedCall(700, () => {
     emitter.destroy();
+  });
+}
+
+// ─────────────────────────────────────────────────────────────
+// 3b. Perfect Burst (v38) — a bigger, juicier perfect-pass celebration
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Enhanced perfect-pass particle burst: 48 × 6px gold dots + 10 white flash
+ * particles + 6 large warm chunks. Replaces the old 20 × 4px barely-visible
+ * burst. Self-cleans after the last particle dies.
+ *
+ * @param scene   Active Phaser Scene
+ * @param x       Burst origin X
+ * @param y       Burst origin Y
+ */
+export function perfectBurst(
+  scene: Phaser.Scene,
+  x: number,
+  y: number,
+): void {
+  const goldDot = createParticleDot(scene, 6);
+  const gold = scene.add.particles(x, y, goldDot, {
+    speed: { min: 60, max: 260 },
+    angle: { min: 0, max: 360 },
+    scale: { start: 1, end: 0 },
+    alpha: { start: 1, end: 0 },
+    lifespan: { min: 450, max: 750 },
+    quantity: 36,
+    tint: COLORS.PERFECT_GOLD,
+    emitting: false,
+  });
+  gold.explode(36);
+
+  // White flash streaks — the "pop" of the impact (v38b: 10 → 6)
+  const whiteDot = createParticleDot(scene, 5);
+  const white = scene.add.particles(x, y, whiteDot, {
+    speed: { min: 80, max: 200 },
+    angle: { min: 0, max: 360 },
+    scale: { start: 1, end: 0 },
+    alpha: { start: 1, end: 0 },
+    lifespan: { min: 150, max: 250 },
+    quantity: 6,
+    tint: 0xffffff,
+    emitting: false,
+  });
+  white.explode(6);
+
+  // Large warm chunks — weight
+  const shard = createParticleShard(scene, 8);
+  const chunks = scene.add.particles(x, y, shard, {
+    speed: { min: 40, max: 160 },
+    angle: { min: 0, max: 360 },
+    scale: { start: 1, end: 0 },
+    alpha: { start: 1, end: 0 },
+    lifespan: { min: 600, max: 800 },
+    quantity: 6,
+    tint: 0xffec8b,
+    emitting: false,
+  });
+  chunks.explode(6);
+
+  scene.time.delayedCall(900, () => {
+    gold.destroy();
+    white.destroy();
+    chunks.destroy();
   });
 }
 

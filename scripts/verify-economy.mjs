@@ -111,13 +111,14 @@ assertEq('startingTower Lv1 = 1', getStartingTower(1), 1);
 assertEq('startingTower Lv25 = 13', getStartingTower(25), 13);
 assertEq('startingTower Lv5 = 3', getStartingTower(5), 3);
 
-// getPerfectWindow(level) = 2 + floor((level-1) * 0.2)
-function getPerfectWindow(level) {
-  return 2 + Math.floor((level - 1) * 0.2);
+// getSlotWindow(level) = 3 + floor((level-1) * 0.2)
+// v3.8: the "通过容错" upgrade drives getSlotWindow — the pass window.
+function getSlotWindow(level) {
+  return 3 + Math.floor((level - 1) * 0.2);
 }
-assertEq('perfectWindow Lv1 = 2', getPerfectWindow(1), 2);
-assert('perfectWindow Lv25 ≈ 6', getPerfectWindow(25) >= 5, `got ${getPerfectWindow(25)}`);
-assert('perfectWindow Lv10 >= 3', getPerfectWindow(10) >= 3, `got ${getPerfectWindow(10)}`);
+assertEq('slotWindow Lv1 = 3', getSlotWindow(1), 3);
+assert('slotWindow Lv25 ≈ 7', getSlotWindow(25) >= 6, `got ${getSlotWindow(25)}`);
+assert('slotWindow Lv10 >= 4', getSlotWindow(10) >= 4, `got ${getSlotWindow(10)}`);
 
 // getMaxTowerBonus(level) = floor((level-1) * 0.5)
 function getMaxTowerBonus(level) {
@@ -143,7 +144,7 @@ assertEq('升级上限 25', MAX_UPGRADE_LEVEL, 25);
 for (let lv = 1; lv <= MAX_UPGRADE_LEVEL; lv++) {
   assert(`等级 ${lv} stackSpeed 有效`, getStackSpeedRate(lv) > 0);
   assert(`等级 ${lv} startingTower 有效`, getStartingTower(lv) >= 1);
-  assert(`等级 ${lv} perfectWindow 有效`, getPerfectWindow(lv) >= 2);
+  assert(`等级 ${lv} slotWindow 有效`, getSlotWindow(lv) >= 3);
   assert(`等级 ${lv} maxTowerBonus 有效`, getMaxTowerBonus(lv) >= 0);
   assert(`等级 ${lv} collectibleBoost 有效`, getCollectibleBoost(lv) >= 1.0);
 }

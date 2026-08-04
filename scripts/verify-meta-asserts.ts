@@ -227,7 +227,8 @@ for (const id of MAP_ORDER) {
 
 // C4 — getMapPalette helper
 const sunrisePalette = getMapPalette('sunrise');
-assertEq(sunrisePalette.skyTop, 0x667eea, 'getMapPalette(sunrise).skyTop');
+// v38: sunrise palette brightened (skyTop 0x667eea → 0x8c9eef)
+assertEq(sunrisePalette.skyTop, 0x8c9eef, 'getMapPalette(sunrise).skyTop');
 const bogusPalette = getMapPalette('nonexistent' as any);
 assertEq(bogusPalette.skyTop, sunrisePalette.skyTop, 'getMapPalette(unknown) falls back to sunrise');
 
@@ -340,6 +341,8 @@ async function testProgressSystem() {
   assertEq(ps4.getSelectedMap().id, 'sunrise', 'backward-compat: defaults to sunrise');
   assertEq(ps4.getTotalScore(), 0, 'backward-compat: totalScore defaults to 0');
   assertEq(ps4.getProgress().tutorialCompleted, true, 'backward-compat: pre-existing fields preserved');
+  // v3.8: old 'perfectWindow' upgrade key migrates to 'slotWindow'
+  assertEq(ps4.getUpgradeLevel('slotWindow'), 1, 'backward-compat: perfectWindow migrated to slotWindow');
 }
 
 // Run async suite

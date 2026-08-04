@@ -50,6 +50,17 @@ export function getSlotWindow(upgradeLevel: number = 1): number {
   return BASE_SLOT_WINDOW + Math.floor((upgradeLevel - 1) * SLOT_WINDOW_PER_LEVEL);
 }
 
+// ---- v3.8: Tutorial slot-window tightening (polish #1) ----
+//
+// The first few gates use a narrower slot window than the player's upgraded
+// one, so a fresh run immediately builds the "can't hold forever" reflex
+// (GDD §2.3 — the hold-forever safe-cruise exploit must not feel viable).
+
+/** The tutorial segment's gates 2..N get the tightened window (gate 1 stays forgiving). */
+export const TUTORIAL_GATE_COUNT = 3;
+/** Layers the tutorial slot window is narrowed by (floor 1 layer). */
+export const TUTORIAL_WINDOW_NARROW = 1;
+
 /**
  * Clamp tower height to the slot window upper bound (GDD v3.2 §2.1).
  *

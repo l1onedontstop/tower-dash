@@ -136,6 +136,8 @@ export interface GateData {
   worldX: number;       // screen-x position in game world
   requiredHeight: number;
   passed: boolean;
+  /** v3.8: per-gate slot window — tightened during the tutorial gates. */
+  slotWindow?: number;
 }
 
 /** A collectible on the road */

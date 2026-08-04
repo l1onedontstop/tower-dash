@@ -31,10 +31,10 @@ export const UPGRADES: Record<string, UpgradeMeta> = {
     description: '开局自带塔层数',
     incrementLabel: '+0.5 层',
   },
-  perfectWindow: {
-    id: 'perfectWindow',
-    name: '完美窗口',
-    description: '完美通过的容错范围',
+  slotWindow: {
+    id: 'slotWindow',
+    name: '通过容错',
+    description: '能通过门的安全窗口宽度',
     incrementLabel: '+0.2 层',
   },
   maxTowerBonus: {
