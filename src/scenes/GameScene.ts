@@ -778,6 +778,9 @@ export class GameScene extends Phaser.Scene {
       this.player.consumeTower(required);
       // V3-A: Record remaining tower after pass for next gate's rPrev constraint
       this.lastRemainingAfterPass = this.player.towerHeight;
+      // v3.5: End the dash burst at the gate so the post-pass dash does not
+      // carry the player into the next gate with zero rebuild time.
+      this.player.endDashBurst();
       this.gatesPassed++;
 
       if (isPerfect) {

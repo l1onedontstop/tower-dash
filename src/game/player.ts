@@ -118,6 +118,20 @@ export class Player {
     this._dashBurstDuration = value;
   }
 
+  /** v3.5: End the dash burst early and settle to slide speed. Called right
+   *  after a successful gate pass so the post-pass dash does not carry the
+   *  player straight into the next gate with zero rebuild time. Also drops
+   *  the state to SLIDE/STACK — otherwise holding after a pass would re-enter
+   *  DASH_STACK (18 u/s) and eat the rebuild window all over again. */
+  endDashBurst(): void {
+    this.dashBurstRemaining = 0;
+    this.targetSpeed = SLIDE_SPEED;
+    if (this.state === PlayerState.DASH || this.state === PlayerState.DASH_STACK) {
+      this.isDashing = false;
+      this.state = this.isHolding ? PlayerState.STACK : PlayerState.SLIDE;
+    }
+  }
+
   /** Read current max tower cap. */
   get maxTower(): number {
     return this._maxTower;
