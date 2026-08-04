@@ -58,10 +58,10 @@ import { GameOverPanel, ScoreBreakdown } from '../ui/GameOverPanel';
 import { GoldSystem } from '../systems/gold/GoldSystem';
 import { ProgressSystem } from '../systems/progress/ProgressSystem';
 import { getStartingTower } from '../systems/progress/ProgressSystem';
-import { getSlotWindowBonus, getDashBurstBonus, getStackRateBonus, getCollectibleMult } from '../systems/progress/characters';
+import { getSlotWindowBonus, getDashBurstBonus, getStackRateBonus, getCollectibleMult, getCharacterColors } from '../systems/progress/characters';
 import { getSkinColors } from '../systems/progress/skins';
 import { getMapPalette } from '../systems/progress/maps';
-import type { CharacterId } from '../systems/progress/characters';
+import type { CharacterId, CharacterColors } from '../systems/progress/characters';
 import type { SkinId } from '../systems/progress/skins';
 import type { MapId } from '../systems/progress/maps';
 import type { SkinColors } from '../systems/progress/skins';
@@ -131,6 +131,7 @@ export class GameScene extends Phaser.Scene {
   private selectedCharId!: CharacterId;
   private selectedSkinId!: SkinId;
   private selectedMapId!: MapId;
+  private selectedCharColors!: CharacterColors;
   private selectedSkinColors!: SkinColors;
   private selectedMapPalette!: MapPalette;
 
@@ -210,6 +211,7 @@ export class GameScene extends Phaser.Scene {
     // ---- V3.4: Read meta-progression selections ----
     const selChar = this.progressSystem.getSelectedCharacter();
     this.selectedCharId = selChar.id;
+    this.selectedCharColors = getCharacterColors(this.selectedCharId);
     const selSkin = this.progressSystem.getSelectedSkin();
     this.selectedSkinId = selSkin.id;
     this.selectedSkinColors = getSkinColors(this.selectedSkinId);
@@ -575,6 +577,11 @@ export class GameScene extends Phaser.Scene {
 
     // 1. Update player state machine (uses dynamic maxTower/stackRate set above)
     this.player.update(dt);
+
+    // v3.5: Movement speed ramps up with distance (difficulty from speed, not
+    // from cramped gates). Ramps only after 150u, max +50% at distance 400+.
+    const speedRamp = Math.min(1 + Math.max(0, this.distance - 150) / 500, 1.5);
+    this.player.setSpeedRamp(speedRamp);
 
     // 2. Advance distance
     this.distance += this.player.speed * dt;
@@ -1105,7 +1112,7 @@ export class GameScene extends Phaser.Scene {
     const sprite = this.playerSprite;
     sprite.setPosition(PLAYER_SCREEN_X, GROUND_Y);
     // V3.4: Apply skin player tint
-    sprite.setTint(this.selectedSkinColors.playerTint);
+    sprite.setTint(this.selectedCharColors.playerTint);
 
     // Squash & stretch idle animation while stacking
     if (this.player.isHolding && !this.player.isDashing) {
@@ -1156,7 +1163,7 @@ export class GameScene extends Phaser.Scene {
       const layerY = towerBaseY - (i + 1) * TOWER_LAYER_HEIGHT + TOWER_LAYER_HEIGHT / 2;
       const wobble = this.player.isHolding ? Math.sin(this.time.now * 0.015 + i * 0.7) * 1.5 : 0;
       const color = towerBlockColor(i, Math.max(displayedLayers, 1),
-        this.selectedSkinColors.towerStart, this.selectedSkinColors.towerEnd);
+        this.selectedCharColors.towerStart, this.selectedCharColors.towerEnd);
 
       spr.setVisible(true);
       spr.setPosition(PLAYER_SCREEN_X + wobble, layerY);
@@ -1179,7 +1186,7 @@ export class GameScene extends Phaser.Scene {
         ? Math.sin(this.time.now * 0.015 + displayedLayers * 0.7) * 1.5
         : 0;
       const color = towerBlockColor(displayedLayers, Math.max(displayedLayers + 1, 1),
-        this.selectedSkinColors.towerStart, this.selectedSkinColors.towerEnd);
+        this.selectedCharColors.towerStart, this.selectedCharColors.towerEnd);
 
       spr.setVisible(true);
       spr.setPosition(PLAYER_SCREEN_X + wobble, layerY);

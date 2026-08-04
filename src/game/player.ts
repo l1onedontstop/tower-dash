@@ -50,6 +50,11 @@ export class Player {
   /** v3.4: base dash burst duration (seconds). Can be overridden by character skills. */
   private _dashBurstDuration: number = DASH_BURST_DURATION;
 
+  /** v3.5: global movement speed multiplier that ramps up with distance.
+   *  Difficulty comes from speed (harder timing) while gate spacing stays
+   *  generous — never from cramped gates. */
+  private _speedRamp: number = 1;
+
   // ---- Public API ----
 
   /** Call every frame with delta in seconds. Grows tower if holding. */
@@ -63,7 +68,7 @@ export class Player {
         this.dashBurstRemaining -= dt;
         if (this.dashBurstRemaining <= 0) {
           this.dashBurstRemaining = 0;
-          this.targetSpeed = SLIDE_SPEED;
+          this.targetSpeed = this.slideSpeed;
         }
       }
     }
@@ -97,7 +102,7 @@ export class Player {
       this.isDashing = false;
       this.isHolding = false;
       this.state = PlayerState.SLIDE;
-      this.targetSpeed = SLIDE_SPEED;
+      this.targetSpeed = this.slideSpeed;
     }
   }
 
@@ -118,6 +123,21 @@ export class Player {
     this._dashBurstDuration = value;
   }
 
+  /** v3.5: Set the global movement speed multiplier (ramps with distance). */
+  setSpeedRamp(mult: number): void {
+    this._speedRamp = Math.max(1, mult);
+  }
+
+  /** Current effective slide speed (base × ramp). */
+  get slideSpeed(): number {
+    return SLIDE_SPEED * this._speedRamp;
+  }
+
+  /** Current effective dash speed (base × ramp). */
+  get dashSpeed(): number {
+    return DASH_SPEED * this._speedRamp;
+  }
+
   /** v3.5: End the dash burst early and settle to slide speed. Called right
    *  after a successful gate pass so the post-pass dash does not carry the
    *  player straight into the next gate with zero rebuild time. Also drops
@@ -125,7 +145,7 @@ export class Player {
    *  DASH_STACK (18 u/s) and eat the rebuild window all over again. */
   endDashBurst(): void {
     this.dashBurstRemaining = 0;
-    this.targetSpeed = SLIDE_SPEED;
+    this.targetSpeed = this.slideSpeed;
     if (this.state === PlayerState.DASH || this.state === PlayerState.DASH_STACK) {
       this.isDashing = false;
       this.state = this.isHolding ? PlayerState.STACK : PlayerState.SLIDE;
@@ -178,13 +198,13 @@ export class Player {
         this.state = PlayerState.STACK;
         this.isHolding = true;
         this.isDashing = false;
-        this.targetSpeed = SLIDE_SPEED;
+        this.targetSpeed = this.slideSpeed;
         break;
       case PlayerState.DASH:
         this.state = PlayerState.DASH_STACK;
         this.isHolding = true;
         this.isDashing = true;
-        this.targetSpeed = DASH_SPEED;
+        this.targetSpeed = this.dashSpeed;
         break;
       // STACK / DASH_STACK: holding already, no transition
     }
@@ -197,14 +217,14 @@ export class Player {
         this.state = PlayerState.DASH;
         this.isHolding = false;
         this.isDashing = true;
-        this.targetSpeed = DASH_SPEED;
+        this.targetSpeed = this.dashSpeed;
         this.dashBurstRemaining = this._dashBurstDuration;
         break;
       case PlayerState.DASH_STACK:
         this.state = PlayerState.DASH;
         this.isHolding = false;
         this.isDashing = true;
-        this.targetSpeed = DASH_SPEED;
+        this.targetSpeed = this.dashSpeed;
         this.dashBurstRemaining = this._dashBurstDuration;
         break;
       // SLIDE / DASH: not holding, no transition
@@ -219,6 +239,7 @@ export class Player {
   /** Reset combo counter */
   resetCombo(): void {
     this.combo = 0;
+    this._speedRamp = 1;
   }
 
   /** Increment combo */
@@ -231,7 +252,7 @@ export class Player {
     this.state = PlayerState.SLIDE;
     this.towerHeight = INITIAL_TOWER;
     this.speed = SLIDE_SPEED;
-    this.targetSpeed = SLIDE_SPEED;
+    this.targetSpeed = this.slideSpeed;
     this.isHolding = false;
     this.isDashing = false;
     this.combo = 0;

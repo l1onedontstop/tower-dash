@@ -19,6 +19,25 @@ export interface CharacterDef {
   cost: number;
   /** Icon colour (0xRRGGBB) for shop-card rendering. */
   icon: number;
+  /** Tower-gradient start colour (identity) — the player's look. */
+  towerStart: number;
+  /** Tower-gradient end colour (identity). */
+  towerEnd: number;
+  /** Player sprite tint (identity). */
+  playerTint: number;
+}
+
+/** Tower-gradient colours for a character. */
+export interface CharacterColors {
+  towerStart: number;
+  towerEnd: number;
+  playerTint: number;
+}
+
+/** Look up a character's identity colours (unknown id → towerDasher default). */
+export function getCharacterColors(id: CharacterId): CharacterColors {
+  const c = CHARACTER_DEFS[id] ?? CHARACTER_DEFS.towerDasher;
+  return { towerStart: c.towerStart, towerEnd: c.towerEnd, playerTint: c.playerTint };
 }
 
 /**
@@ -33,6 +52,9 @@ export const CHARACTER_DEFS: Record<CharacterId, CharacterDef> = {
     effectDesc: '标准属性',
     cost: 0,
     icon: 0x4ecdc4, // teal — matches default tower
+    towerStart: 0x4ecdc4,
+    towerEnd: 0xff6b6b,
+    playerTint: 0x4ecdc4,
   },
   builder: {
     id: 'builder',
@@ -41,6 +63,9 @@ export const CHARACTER_DEFS: Record<CharacterId, CharacterDef> = {
     effectDesc: '槽位窗口 +1 层',
     cost: 500,
     icon: 0x3498db, // blue
+    towerStart: 0x3498db,
+    towerEnd: 0x85c1e9,
+    playerTint: 0x5dade2,
   },
   sprinter: {
     id: 'sprinter',
@@ -49,6 +74,9 @@ export const CHARACTER_DEFS: Record<CharacterId, CharacterDef> = {
     effectDesc: '冲刺爆发时长 +0.4s',
     cost: 800,
     icon: 0x2ecc71, // green
+    towerStart: 0x2ecc71,
+    towerEnd: 0x82e0aa,
+    playerTint: 0x58d68d,
   },
   stacker: {
     id: 'stacker',
@@ -57,6 +85,9 @@ export const CHARACTER_DEFS: Record<CharacterId, CharacterDef> = {
     effectDesc: '堆叠速度 +1.5 层/s',
     cost: 1200,
     icon: 0xf39c12, // orange
+    towerStart: 0xf39c12,
+    towerEnd: 0xf7dc6f,
+    playerTint: 0xf5b041,
   },
   collector: {
     id: 'collector',
@@ -65,6 +96,9 @@ export const CHARACTER_DEFS: Record<CharacterId, CharacterDef> = {
     effectDesc: '收集物得分与金币 ×2',
     cost: 1600,
     icon: 0xffd700, // gold
+    towerStart: 0xffd700,
+    towerEnd: 0xf5b041,
+    playerTint: 0xffe066,
   },
 };
 
