@@ -86,7 +86,7 @@ export const SEGMENT_RHYTHMS: SegmentRhythm[] = [
   {
     minDist: 60,
     maxDist: 130,
-    heightMin: 10,
+    heightMin: 5,
     heightMax: 16,
     spacingMin: 18,
     spacingMax: 28,
@@ -111,7 +111,7 @@ export const SEGMENT_RHYTHMS: SegmentRhythm[] = [
   {
     minDist: 130,
     maxDist: 200,
-    heightMin: 12,
+    heightMin: 6,
     heightMax: 22,
     spacingMin: 16,
     spacingMax: 24,
@@ -137,7 +137,7 @@ export const SEGMENT_RHYTHMS: SegmentRhythm[] = [
   {
     minDist: 200,
     maxDist: 300,
-    heightMin: 18,
+    heightMin: 6,
     heightMax: Infinity,
     spacingMin: 16,
     spacingMax: 22,
@@ -162,7 +162,7 @@ export const SEGMENT_RHYTHMS: SegmentRhythm[] = [
   {
     minDist: 300,
     maxDist: Infinity,
-    heightMin: 20,
+    heightMin: 6,
     heightMax: Infinity,
     spacingMin: 15,
     spacingMax: 20,

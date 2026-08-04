@@ -21,6 +21,7 @@ import { SEGMENT_RHYTHMS, getSegmentIndexForDistance } from './levelConfig';
 import {
   computeGateHeightCap,
   MIN_GATE_HEIGHT,
+  MAX_GATE_HEIGHT,
   BREATHER_HEIGHT_THRESHOLD,
   BREATHER_SPACING_THRESHOLD,
   BREATHER_GATE_DECAY,
@@ -191,7 +192,10 @@ export class GateRhythm {
       clamped = Math.min(clamped, breatherCap);
     }
 
-    return Math.max(MIN_GATE_HEIGHT, Math.floor(clamped));
+    // v3.6: Never let gates rise above the global ceiling — heights mix
+    // high/low within [MIN_GATE_HEIGHT, MAX_GATE_HEIGHT], so the game never
+    // becomes "the gates keep climbing until it's impossible".
+    return Math.min(MAX_GATE_HEIGHT, Math.max(MIN_GATE_HEIGHT, Math.floor(clamped)));
   }
 
   private commitGate(height: number): void {
@@ -202,23 +206,31 @@ export class GateRhythm {
   }
 
   private generateNormalGate(seg: typeof SEGMENT_RHYTHMS[number]): number {
+    const min = seg.heightMin;
+    const max = Math.min(seg.heightMax, MAX_GATE_HEIGHT);
+
     if (seg.surgeStep === 0) {
-      return seg.heightMin + Math.floor(Math.random() * (seg.heightMax - seg.heightMin + 1));
+      return min + Math.floor(Math.random() * (max - min + 1));
     }
 
-    let target = this.lastGateHeight + seg.surgeStep;
-    target += Math.floor(Math.random() * 3) - 1; // -1, 0, or +1 jitter
-    target = Math.max(seg.heightMin, Math.min(seg.heightMax, target));
-
-    // Occasional intra-segment dip (12% chance, after at least 2 normal gates)
-    if (this.gatesInSegment > 2 && Math.random() < 0.12) {
-      const dipTarget = seg.heightMin + Math.floor(Math.random() * 3);
-      if (dipTarget < target - 2) {
-        return dipTarget;
-      }
+    // v3.6: Height OSCILLATION instead of a monotonic ladder. Gates should feel
+    // like a rhythm — easy, hard, easy — never "everything keeps climbing until
+    // it's impossible". 50% are pure random (variety), 25% climb above the last,
+    // 25% drop below (relief). The fair-failure cap + MAX_GATE_HEIGHT still bound
+    // every gate below what skilled play can reach, so it never becomes a wall.
+    const roll = Math.random();
+    if (roll < 0.5) {
+      // Pure random within the band — genuine variety
+      return min + Math.floor(Math.random() * (max - min + 1));
     }
-
-    return target;
+    if (roll < 0.75) {
+      // Climb: 1..surgeStep above the last (up to max)
+      const up = 1 + Math.floor(Math.random() * Math.max(1, seg.surgeStep));
+      return Math.min(max, Math.max(min, this.lastGateHeight + up));
+    }
+    // Relief: 2-5 below the last (down to min)
+    const down = 2 + Math.floor(Math.random() * 4);
+    return Math.max(min, this.lastGateHeight - down);
   }
 
   get currentSegment(): number {

@@ -115,6 +115,11 @@ export const BREATHER_GATE_DECAY = 3;
 
 /** Minimum gate height to keep challenge (GDD §4.5). */
 export const MIN_GATE_HEIGHT = 3;
+// v3.6: Global gate-height ceiling. Gates never rise above this — they mix
+// high/low within [heightMin, MAX_GATE_HEIGHT]. Difficulty comes from the
+// speed ramp, not from unbounded gate heights (which players read as "the
+// game will eventually be impossible").
+export const MAX_GATE_HEIGHT = 18;
 
 // ---- GDD §4.2: Tower cap grows with distance + upgrade level ----
 

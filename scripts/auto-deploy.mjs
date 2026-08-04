@@ -1,11 +1,11 @@
 #!/bin/bash
 # Auto-deploy v3.4: retry pushes until github.com is reachable, then verify.
 cd /Users/luzhiyang/dev/hypercasual-game
-for i in $(seq 1 60); do
+for i in $(seq 1 90); do
   if curl -sS -o /dev/null -m 10 https://github.com/ 2>/dev/null; then
     echo "[deploy] github.com reachable, pushing..."
     git push origin main 2>&1 | tail -1
-    git push -f origin gh-deploy-meta:gh-pages 2>&1 | tail -1
+    git push -f origin gh-deploy-v36:gh-pages 2>&1 | tail -1
     echo "[deploy] pushed. verifying pages..."
     sleep 25
     gh api repos/l1onedontstop/tower-dash/pages --jq '.status + " | " + .html_url' 2>/dev/null
